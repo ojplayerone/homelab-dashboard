@@ -68,7 +68,11 @@ const VIEWS = [
   { id: "home", label: "Home Assistant", icon: "home", group: "Automation", src: ["homeassistant"] },
   { id: "services", label: "Services", icon: "globe", group: "Shortcuts", src: ["services"] },
   { id: "notes", label: "Notes", icon: "book", group: "Shortcuts" },
+  { id: "alerts", label: "Alerts", icon: "bell", group: "_alerts" },
 ];
+// Where each alert source lives, so an alert can link to its page.
+const SOURCE_VIEW = { proxmox: "compute", pbs: "backups", portainer: "containers", docker: "containers", unifi: "network",
+  protect: "protect", github: "github", homeassistant: "home", services: "services" };
 const PARENTS = { unifi: { label: "UniFi", icon: "wifi" } };
 const state = {
   data: null, view: "overview", lastOk: 0, loading: false,
@@ -113,8 +117,18 @@ function renderNav() {
     const crit = list.some((a) => a.level === "critical");
     return h("span", { class: `count ${crit ? "" : "warn"}`, text: list.length });
   };
-  const mineOf = (v) => (v.id === "overview" ? alerts : alerts.filter((a) => (v.src || []).includes(a.source)));
+  const mineOf = (v) => (v.id === "alerts" ? alerts : alerts.filter((a) => (v.src || []).includes(a.source)));
   for (const v of VIEWS) {
+    if (v.id === "alerts") {
+      const crit = alerts.some((a) => a.level === "critical");
+      const tone = !alerts.length ? "clear" : crit ? "crit" : "warn";
+      nav.append(h("div", { class: "nav-sep" }));
+      nav.append(h("a", { href: "#alerts", class: `nav-alerts ${tone} ${state.view === "alerts" ? "active" : ""}`,
+        title: alerts.length ? `${alerts.length} open alert${alerts.length === 1 ? "" : "s"}` : "No alerts" },
+        icon(crit ? "octagon" : alerts.length ? "alert" : "bell"), h("span", { text: "Alerts" }),
+        alerts.length ? h("span", { class: "alert-count", text: alerts.length > 99 ? "99+" : alerts.length }) : h("span", { class: "alert-ok", text: "0" })));
+      continue;
+    }
     if (v.group !== group) { group = v.group; nav.append(h("div", { class: "nav-label", text: group })); }
     if (v.parent && !shownParents.has(v.parent)) {
       shownParents.add(v.parent);
@@ -388,13 +402,10 @@ VIEW_FN.overview = () => {
     h("div", { class: "hero" },
       h("div", {}, h("h2", { text: `${greet}${name ? `, ${name}` : ""}` }), h("p", { text: `Here's how ${d.site} is doing right now.` })),
       h("span", { class: "spacer" }),
-      h("span", { class: `health ${healthCls}` }, icon(crit ? "octagon" : warn ? "alert" : "shieldcheck"), healthTxt)),
+      h("a", { class: `health ${healthCls}`, href: "#alerts", title: "Open Alerts" }, icon(crit ? "octagon" : warn ? "alert" : "shieldcheck"), healthTxt)),
     kpiRow(tiles),
     cluster,
-    h("div", { class: "grid g-2 section" },
-      services,
-      h("div", {}, h("div", { class: "section-head" }, h("h2", { text: "Alerts" }), h("span", { class: "tag", text: d.alerts.length ? `${d.alerts.length} open` : "" })),
-        h("div", { class: "card" }, alertList(d.alerts, 8)))),
+    h("div", { class: "section" }, services),
   ];
 };
 
@@ -734,6 +745,35 @@ VIEW_FN.services = () => {
   for (const s of sv.services) (groups[s.group] ||= []).push(s);
   return [b, Object.entries(groups).map(([g, list]) =>
     section(g, `${list.filter((x) => x.state === "up").length}/${list.length} up`, h("div", { class: "grid g-cards" }, list.map(svcTile))))];
+};
+
+VIEW_FN.alerts = () => {
+  const d = state.data;
+  const all = d.alerts;
+  const crit = all.filter((a) => a.level === "critical"), warn = all.filter((a) => a.level !== "critical");
+  const sources = Object.keys(d.sources);
+  const failing = sources.filter((s) => !d.sources[s].ok);
+  const counts = {};
+  for (const a of all) counts[a.source] = (counts[a.source] || 0) + 1;
+  const row = (a) => {
+    const view = SOURCE_VIEW[a.source];
+    return h("div", { class: `alert ${a.level}` },
+      h("div", { class: "ico" }, icon(a.level === "critical" ? "octagon" : "alert")),
+      h("div", { class: "grow" }, h("div", { class: "src", text: a.source }), h("div", { class: "txt", text: a.text })),
+      view ? h("a", { class: "chip", href: `#${view}` }, "Open ", icon("chevron")) : null);
+  };
+  return [
+    kpiRow(
+      kpi({ ico: "octagon", tone: crit.length ? "crit" : "ok", label: "Critical", value: `${crit.length}`, foot: "need attention now" }),
+      kpi({ ico: "alert", tone: warn.length ? "warn" : "ok", label: "Warnings", value: `${warn.length}`, foot: "worth a look" }),
+      kpi({ ico: "activity", tone: failing.length ? "crit" : "ok", label: "Sources reachable", value: `${sources.length - failing.length}`, unit: `/ ${sources.length}`, foot: failing.length ? `failing: ${failing.join(", ")}` : "all connected" }),
+      kpi({ ico: "clock", tone: "teal", label: "Last check", value: ago(d.generated).replace(" ago", ""), unit: "ago", foot: `every ${d.refresh}s` })),
+    !all.length ? h("div", { class: "card section" }, alertList([])) : null,
+    crit.length ? section("Critical", `${crit.length}`, h("div", { class: "card" }, h("div", { class: "alerts" }, crit.map(row)))) : null,
+    warn.length ? section("Warnings", `${warn.length}`, h("div", { class: "card" }, h("div", { class: "alerts" }, warn.map(row)))) : null,
+    all.length ? section("By source", null, h("div", { class: "row" }, Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([s, n]) =>
+      h("span", { class: "chip", text: `${s} · ${n}` })))) : null,
+  ];
 };
 
 /* ---------------------------------------------------------- notes */

@@ -11,10 +11,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **VMs** page: all VMs and LXC containers with a VM/LXC filter, resources assigned and the age of each guest's last PBS backup.
 - **GitHub** page: CI status, latest release, open pull requests and Dependabot alerts per repository (read-only fine-grained token, refreshed every 5 minutes).
 - `DASH_DISPLAY_NAME` for the greeting and avatar, so the login name is never shown.
+- **Alerts** page and its own menu item under Notes: red when something is critical, yellow for warnings, with a live count. Each alert links to its page.
 - Overview tiles for cameras and GitHub CI; new alerts for offline Protect devices, low batteries, failing CI and open Dependabot alerts.
 
 ### Changed
 - Sidebar reorganised into Dashboard, Infrastructure (UniFi with Network / Protect / Drive, Proxmox, VMs, Containers, Backups), Repo, Automation and Shortcuts. The UniFi section folds open and closed and remembers its state.
+- The alert panel moved off the Overview; the health badge there now opens the Alerts page. Services use the full width.
+- The menu fits shorter screens and scrolls if needed.
 - "Home" renamed to "Home Assistant". The guest table moved from the Proxmox page to the new VMs page.
 - Tile rows are balanced (e.g. 4 + 4 instead of 7 + 1) and adapt to the window width.
 - Correct singular/plural wording in tile footers.
