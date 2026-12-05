@@ -63,7 +63,7 @@ async def headers_and_auth(request: Request, call_next: Callable[[Request], Awai
     resp.headers["X-Frame-Options"] = "DENY"
     resp.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), interest-cohort=()"
     resp.headers["Cross-Origin-Opener-Policy"] = "same-origin"
-    if path.startswith("/api/") or path in ("/", "/login"):
+    if (path.startswith("/api/") or path in ("/", "/login")) and "cache-control" not in resp.headers:
         resp.headers["Cache-Control"] = "no-store"
     return resp
 
@@ -146,7 +146,12 @@ SOURCES: dict[str, SourceFn] = (
 )
 _cache: dict[str, dict[str, Any]] = {}
 # Some sources change slowly or have rate limits, so they refresh less often.
-TTL = {"github": max(60, int((lab.get("github") or {}).get("refresh_seconds", 300)))}
+TTL = {
+    "github": max(60, int((lab.get("github") or {}).get("refresh_seconds", 300))),
+    "unifi": max(REFRESH, int((lab.get("unifi") or {}).get("refresh_seconds", 60))),
+    "protect": max(REFRESH, int((lab.get("protect") or {}).get("refresh_seconds", 60)
+                                if isinstance(lab.get("protect"), dict) else 60)),
+}
 _lock = asyncio.Lock()
 
 
@@ -231,11 +236,23 @@ def _alerts() -> list[dict]:
     for s in ((_cache.get("services") or {}).get("data") or {}).get("services", []):
         if s.get("state") == "down":
             add("critical", "services", f"{s['name']} is down")
-    for d in ((_cache.get("protect") or {}).get("data") or {}).get("devices", []):
+    pr = (_cache.get("protect") or {}).get("data") or {}
+    if (pr.get("nvr") or {}).get("breach"):
+        add("critical", "protect", "Protect alarm breach detected")
+    for d in pr.get("devices", []):
         if d.get("state") != "online":
             add("warning", "protect", f"{d['kind']} {d['name']} is {d['state']}")
-        elif isinstance(d.get("battery"), (int, float)) and d["battery"] < 20:
-            add("warning", "protect", f"{d['kind']} {d['name']} battery at {d['battery']}%")
+            continue
+        if d.get("active"):
+            add("critical", "protect", f"Siren {d['name']} is sounding")
+        if d.get("leak"):
+            add("critical", "protect", f"Water leak detected by {d['name']}")
+        if d.get("alarm"):
+            add("critical", "protect", f"Alarm triggered by {d['name']}")
+        if d.get("tamper"):
+            add("warning", "protect", f"Tampering detected on {d['name']}")
+        if d.get("battery_low") or (isinstance(d.get("battery"), (int, float)) and d["battery"] < 20):
+            add("warning", "protect", f"{d['kind']} {d['name']} battery at {d.get('battery', '?')}%")
     for r in ((_cache.get("github") or {}).get("data") or {}).get("repos", []):
         if r.get("error"):
             add("warning", "github", f"{r['full_name']}: {r['error']}")
@@ -264,6 +281,41 @@ async def data(force: bool = False) -> dict:
         "sources": {k: {kk: vv for kk, vv in v.items() if kk != "checked"} for k, v in _cache.items()},
         "alerts": _alerts(),
     }
+
+
+# ---------------------------------------------------------------- Protect camera snapshots (proxied, cached)
+_snap_cache: dict[str, tuple[float, bytes, str]] = {}
+SNAP_TTL = 20
+DEMO_SNAPSHOT = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360"><defs><linearGradient id="g" x1="0" y1="0" '
+    'x2="1" y2="1"><stop offset="0" stop-color="#1e293b"/><stop offset="1" stop-color="#0f766e"/></linearGradient>'
+    '</defs><rect width="640" height="360" fill="url(#g)"/><text x="320" y="190" fill="#e2e8f0" '
+    'font-family="sans-serif" font-size="28" text-anchor="middle">Demo camera</text></svg>'
+)
+
+
+@app.get("/api/protect/snapshot/{camera_id}")
+async def protect_snapshot(camera_id: str) -> Response:
+    cams = {d["id"] for d in ((_cache.get("protect") or {}).get("data") or {}).get("devices", [])
+            if d.get("kind") == "Camera" and d.get("id")}
+    if camera_id not in cams:  # only ids we already know: no arbitrary paths to the console
+        raise HTTPException(404, "unknown camera")
+    now = time.time()
+    hit = _snap_cache.get(camera_id)
+    if not hit or now - hit[0] > SNAP_TTL:
+        if settings.demo:
+            hit = (now, DEMO_SNAPSHOT.encode(), "image/svg+xml")
+        else:
+            own = lab["protect"] if isinstance(lab.get("protect"), dict) else {}
+            pcfg = {**(lab.get("unifi") or {}), **own}
+            try:
+                hit = (now, await protect.snapshot(pcfg, camera_id), "image/jpeg")
+            except ConnectorError:
+                if not _snap_cache.get(camera_id):
+                    raise HTTPException(502, "snapshot unavailable") from None
+                hit = _snap_cache[camera_id]
+        _snap_cache[camera_id] = hit
+    return Response(hit[1], media_type=hit[2], headers={"Cache-Control": "private, max-age=15"})
 
 
 # ---------------------------------------------------------------- notes (markdown docs on the host)

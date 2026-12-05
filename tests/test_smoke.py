@@ -96,3 +96,20 @@ def test_logout(client):
     login(client)
     assert client.post("/api/logout", headers=HDR).status_code == 200
     assert client.get("/api/data").status_code == 401
+
+
+def test_snapshot_only_for_known_cameras(client):
+    assert client.get("/api/protect/snapshot/cam1").status_code == 401  # needs login
+    login(client)
+    client.get("/api/data")
+    r = client.get("/api/protect/snapshot/cam1")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("image/")
+    assert client.get("/api/protect/snapshot/..%2F..%2Fnvrs").status_code == 404
+    assert client.get("/api/protect/snapshot/not-a-camera").status_code == 404
+
+
+def test_public_ip_not_masked_server_side_but_unifi_details_present(client):
+    login(client)
+    uf = client.get("/api/data").json()["sources"]["unifi"]["data"]
+    assert uf["networks"] and uf["wifi"] and uf["client_list"]
+    assert any(d["ports"] for d in uf["devices"]) and any(d["radios"] for d in uf["devices"])

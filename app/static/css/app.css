@@ -449,3 +449,27 @@ a.health:hover { text-decoration: none; filter: brightness(1.08); }
 }
 button.reveal { border: 0; background: var(--surface-3); color: var(--text-2); border-radius: 6px; padding: 1px 7px; cursor: pointer; font-weight: 600; }
 button.reveal:hover { color: var(--text); }
+
+/* ---- Network details */
+.kv-meter { display: grid; grid-template-columns: 70px 1fr; align-items: center; font-size: 12px; color: var(--muted); gap: 8px; }
+.pill.mini { font-size: 10.5px; padding: 1px 7px; margin-left: 6px; }
+.ports { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.port { position: relative; width: 24px; height: 20px; border-radius: 5px; display: grid; place-items: center; font-size: 9.5px; font-style: normal;
+  background: var(--surface-3); color: var(--muted); border: 1px solid var(--border); }
+.port i { font-style: normal; }
+.port.up { background: color-mix(in srgb, var(--ok) 22%, transparent); color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, transparent); }
+.port.up.x25 { background: color-mix(in srgb, var(--accent-2) 24%, transparent); color: var(--accent-2); border-color: color-mix(in srgb, var(--accent-2) 45%, transparent); }
+.port.up.x10 { background: color-mix(in srgb, var(--accent) 24%, transparent); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+.port.sfp { border-radius: 2px; }
+.port .poe { position: absolute; top: -3px; right: -3px; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); border: 1.5px solid var(--surface); }
+/* ---- Protect details */
+.g-cams { grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); }
+.cam { display: flex; flex-direction: column; }
+.snap { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; display: block; background: var(--surface-3); }
+.snap.empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--muted); font-size: 12.5px; }
+.cam-body { padding: 14px 16px 16px; }
+.env { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.env > div { padding: 10px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border); text-align: center; }
+.env b { display: block; font-size: 20px; letter-spacing: -.02em; }
+.env span { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+.card.alarmed { border-color: var(--crit); box-shadow: 0 0 0 3px var(--crit-soft); }

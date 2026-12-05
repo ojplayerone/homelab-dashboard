@@ -113,33 +113,76 @@ def homeassistant() -> dict:
 
 
 def unifi() -> dict:
-    d = [
-        ("Gateway", "UDM SE", "192.168.1.1", ["switching"]), ("Core Switch", "USW Aggregation", "192.168.1.2", ["switching"]),
-        ("PoE Switch", "USW Pro XG 10 PoE", "192.168.1.3", ["switching"]),
-        ("Office Switch", "USW Flex 2.5G 8 PoE", "192.168.1.4", ["switching"]),
-        ("AP Upstairs", "U7 Pro", "192.168.1.5", ["accessPoint"]), ("AP Downstairs", "U7 Pro", "192.168.1.6", ["accessPoint"]),
-        ("NAS", "UNAS Pro 4", "192.168.1.10", []),
+    up = lambda n, speed=1000, poe=None, conn="RJ45": {"idx": n, "state": "UP", "connector": conn, "speed": speed,  # noqa: E731
+                                                     "max": speed, "poe": poe}
+    down = lambda n, conn="RJ45": {"idx": n, "state": "DOWN", "connector": conn, "speed": None, "max": 1000,  # noqa: E731
+                                   "poe": None}
+    radios = [{"ghz": 2.4, "channel": 1, "width": 20, "standard": "802.11be", "retries": 6.0},
+              {"ghz": 5, "channel": 36, "width": 80, "standard": "802.11be", "retries": 3.1},
+              {"ghz": 6, "channel": 37, "width": 160, "standard": "802.11be", "retries": 1.2}]
+
+    def dev(i, name, model, ip, feats, ports=(), rad=(), clients=0, uplink=None, update=False):
+        return {"id": f"d{i}", "name": name, "model": model, "ip": ip, "mac": "", "state": "ONLINE", "features": feats,
+                "firmware": "7.6.11", "update": update, "uptime": 86400 * (5 + i), "cpu": _wave(i, 0.12, 0.06) * 100,
+                "mem": 30 + i * 4, "load": 0.6, "tx": int(_wave(i, 0.3, 0.2) * 4e6), "rx": int(_wave(i * 3, 0.5, 0.3) * 2e7),
+                "uplink_to": uplink, "ports": list(ports), "radios": list(rad), "clients": clients}
+
+    devices = [
+        dev(1, "Gateway", "UDM SE", "203.0.113.24", ["switching"], [up(n) for n in range(1, 6)] + [down(n) for n in range(6, 9)]
+            + [up(9, 2500), up(11, 10000, conn="SFPPLUS")]),
+        dev(2, "Core Switch", "USW Aggregation", "192.168.1.2", ["switching"],
+            [up(n, 10000, conn="SFPPLUS") for n in (1, 2, 3, 4, 7)] + [down(n, "SFPPLUS") for n in (5, 6, 8)], uplink="Gateway"),
+        dev(3, "PoE Switch", "USW Pro XG 10 PoE", "192.168.1.3", ["switching"],
+            [up(n, 2500, "ON") for n in range(1, 9)] + [up(9, 10000, conn="SFPPLUS"), down(10, "SFPPLUS")],
+            clients=6, uplink="Core Switch", update=True),
+        dev(4, "AP Upstairs", "U7 Pro", "192.168.1.5", ["accessPoint"], rad=radios, clients=11, uplink="PoE Switch"),
+        dev(5, "AP Downstairs", "U7 Pro", "192.168.1.6", ["accessPoint"], rad=radios, clients=9, uplink="PoE Switch"),
     ]
+    names = ["Laptop", "Phone", "Tablet", "TV", "Printer", "Doorbell", "Camera", "Speaker", "NAS", "Desktop"]
+    client_list = [{"name": f"{n} {i}", "type": "Wireless" if i % 3 else "Wired", "ip": f"192.168.1.{100 + i}",
+                    "since": "2026-12-04T08:00:00Z", "via": devices[3 + i % 2]["name"] if i % 3 else "PoE Switch",
+                    "access": "DEFAULT"} for i, n in enumerate(names * 2)]
     return {
-        "version": "11.1.61", "site": "Default",
-        "devices": [{"name": n, "model": m, "ip": ip, "mac": "", "state": "ONLINE", "features": f} for n, m, ip, f in d],
-        "clients": 47, "clients_by_type": {"Wireless": 31, "Wired": 14, "Vpn": 2},
+        "version": "11.1.61", "site": "Default", "devices": devices,
+        "clients": len(client_list), "clients_by_type": {"Wireless": 13, "Wired": 7}, "client_list": client_list,
+        "networks": [{"name": "Default", "vlan": 1, "enabled": True, "default": True, "management": "GATEWAY"},
+                     {"name": "IoT", "vlan": 30, "enabled": True, "default": False, "management": "GATEWAY"},
+                     {"name": "Cameras", "vlan": 20, "enabled": True, "default": False, "management": "GATEWAY"},
+                     {"name": "Guest", "vlan": 99, "enabled": True, "default": False, "management": "GATEWAY"}],
+        "wifi": [{"name": "Home", "enabled": True, "security": "WPA3 PERSONAL", "bands": [2.4, 5, 6], "network": "Default"},
+                 {"name": "IoT", "enabled": True, "security": "WPA2 WPA3 PERSONAL", "bands": [2.4, 5], "network": "IoT"},
+                 {"name": "Guest", "enabled": True, "security": "WPA2 WPA3 PERSONAL", "bands": [2.4, 5], "network": "Guest"}],
     }
 
 
 def protect() -> dict:
-    rows = [
-        ("Camera", "Front Door", "G4 Doorbell Pro", "online", None, None, "always"),
-        ("Camera", "Driveway", "G6 Instant", "online", None, None, "detections"),
-        ("Light", "Garden Floodlight", "UP Floodlight", "online", None, None, None),
-        ("Chime", "Hall Chime", "Wi-Fi Chime", "online", None, None, None),
-        ("Sensor", "Front Door Sensor", "UP Sense", "online", 88, False, None),
-        ("Sensor", "Back Door Sensor", "UP Sense", "online", 74, False, None),
-        ("Sensor", "Kitchen Window", "UP Sense", "online", 17, True, None),
+    base = {"battery": None, "battery_low": False, "signal": None, "rssi": None}
+    cams = [{**base, "id": f"cam{i}", "kind": "Camera", "name": n, "model": m, "state": "online", "mic": True,
+             "hdr": "auto", "video_mode": "default", "smart": s, "smart_audio": ["smoke", "baby_cry"],
+             "package_cam": i == 1, "speaker": i == 1, "snapshot": True}
+            for i, (n, m, s) in enumerate([("Front Door", "UVC G4 Doorbell Pro", ["person", "vehicle", "package"]),
+                                            ("Driveway", "UVC G6 Instant", ["person", "vehicle", "animal"])], 1)]
+    sensors = [{**base, "id": f"s{i}", "kind": "Sensor", "name": n, "model": "USL-Entry", "state": "online",
+                "battery": b, "battery_low": b < 20, "signal": 100 - i * 4, "rssi": -30 - i * 4, "open": o, "motion": False,
+                "mount": "door", "temperature": None, "humidity": None, "light": None, "env": False, "leak": False,
+                "tamper": False, "alarm": False, "open_changed": None}
+               for i, (n, b, o) in enumerate([("Front Door", 88, False), ("Back Door", 74, False), ("Kitchen Window", 17, True)], 1)]
+    sensors.append({**base, "id": "s9", "kind": "Sensor", "name": "Box Room Climate", "model": "USL-Environmental",
+                    "state": "online", "battery": 96, "signal": 100, "rssi": -29, "open": None, "motion": False,
+                    "mount": "none", "temperature": round(_wave(1, 0.5, 0.05) * 40, 1), "humidity": 51, "light": 0,
+                    "env": True, "leak": False, "tamper": False, "alarm": False, "open_changed": None})
+    others = [
+        {**base, "id": "l1", "kind": "Light", "name": "Garden Floodlight", "model": "UP FloodLight", "state": "online",
+         "on": False, "dark": False, "mode": "motion", "when": "dark", "pir": 80, "duration": 15000,
+         "last_motion": time.time() - 5400, "motion": False},
+        {**base, "id": "c1", "kind": "Chime", "name": "Hall Chime", "model": "UP Chime", "state": "online",
+         "cameras": 1, "volume": 100},
+        {**base, "id": "r1", "kind": "Siren", "name": "Front Siren", "model": "UP-Siren-PoE", "state": "online",
+         "volume": 50, "active": False, "connection": "wired"},
     ]
-    return {"version": "6.2.88", "errors": [],
-            "devices": [{"kind": k, "name": n, "model": m, "state": s, "battery": b, "open": o, "recording": r}
-                        for k, n, m, s, b, o, r in rows]}
+    return {"version": "7.4.114", "errors": [], "devices": cams + sensors + others, "fetched": time.time(),
+            "nvr": {"name": "Gateway", "model": "UDM-PRO-SE", "external_alarm": True, "arm_status": "disabled",
+                    "breach": False}}
 
 
 def github() -> dict:

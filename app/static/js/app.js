@@ -76,7 +76,7 @@ const SOURCE_VIEW = { proxmox: "compute", pbs: "backups", portainer: "containers
 const PARENTS = { unifi: { label: "UniFi", icon: "wifi" } };
 const state = {
   data: null, view: "overview", lastOk: 0, loading: false,
-  q: { guests: "", containers: "", notes: "" }, showStopped: true,
+  q: { guests: "", containers: "", notes: "", clients: "" }, showStopped: true,
   history: {}, note: null, notes: null, guestType: "all",
   open: (() => { try { return JSON.parse(localStorage.getItem("hd-nav") || "{}"); } catch (e) { return {}; } })(),
 };
@@ -552,8 +552,68 @@ function batteryBar(pctVal) {
     h("span", { class: "meter-val", text: `${pctVal}%` }));
 }
 
-function protectIcon(kind) {
-  return { Camera: "camera", Sensor: "sensor", Light: "bulb", Chime: "bell", Viewer: "monitor" }[kind] || "shield";
+function protectIcon(kind, d) {
+  if (kind === "Sensor" && d?.env) return "activity";
+  return { Camera: "camera", Sensor: "sensor", Light: "bulb", Chime: "bell", Siren: "alert", Viewer: "monitor" }[kind] || "shield";
+}
+
+function signalBar(q) {
+  if (typeof q !== "number") return null;
+  return h("div", { class: "kv-meter" }, h("span", { text: "Signal" }), meter(q / 100, `${q}%`, 2, 2));
+}
+
+function cameraCard(d) {
+  const slot = Math.floor(Date.now() / 30000);
+  const img = d.snapshot ? h("img", { class: "snap", alt: `${d.name} snapshot`, loading: "lazy", src: `/api/protect/snapshot/${encodeURIComponent(d.id)}?t=${slot}` }) : null;
+  if (img) img.addEventListener("error", () => img.replaceWith(h("div", { class: "snap empty" }, icon("camera"), "No snapshot")));
+  return h("div", { class: "card flush cam" },
+    img || h("div", { class: "snap empty" }, icon("camera"), d.state === "online" ? "No snapshot" : "Offline"),
+    h("div", { class: "cam-body" },
+      h("div", { class: "dev" }, h("div", {}, h("div", { class: "dev-name", text: d.name }), h("div", { class: "dev-meta", text: d.model })),
+        h("span", { class: "grow" }), pill(d.state)),
+      h("div", { class: "row mt" },
+        h("span", { class: "chip", text: `Mic ${d.mic ? "on" : "off"}` }),
+        d.hdr ? h("span", { class: "chip", text: `HDR ${d.hdr}` }) : null,
+        d.package_cam ? h("span", { class: "chip", text: "Package cam" }) : null,
+        d.speaker ? h("span", { class: "chip", text: "Speaker" }) : null),
+      d.smart?.length ? h("div", { class: "kv mt" }, h("span", { text: "Smart detect" }), h("b", { text: d.smart.join(", ") })) : null,
+      d.smart_audio?.length ? h("div", { class: "kv" }, h("span", { text: "Audio detect" }), h("b", { text: d.smart_audio.join(", ").replace(/_/g, " ") })) : null));
+}
+
+function protectCard(d) {
+  const rows = [];
+  if (d.kind === "Sensor") {
+    if (d.open !== null && d.open !== undefined) rows.push(h("div", { class: "kv" }, h("span", { text: "Contact" }), pill(d.open ? "open" : "closed", d.open ? "warn" : "ok")));
+    if (d.motion) rows.push(h("div", { class: "kv" }, h("span", { text: "Motion" }), pill("detected", "warn")));
+    if (d.leak) rows.push(h("div", { class: "kv" }, h("span", { text: "Leak" }), pill("detected", "crit")));
+    if (d.tamper) rows.push(h("div", { class: "kv" }, h("span", { text: "Tamper" }), pill("detected", "warn")));
+    if (d.env) {
+      rows.push(h("div", { class: "env" },
+        h("div", {}, h("b", { text: typeof d.temperature === "number" ? `${d.temperature.toFixed(1)}°` : "–" }), h("span", { text: "Temp" })),
+        h("div", {}, h("b", { text: typeof d.humidity === "number" ? `${Math.round(d.humidity)}%` : "–" }), h("span", { text: "Humidity" })),
+        h("div", {}, h("b", { text: typeof d.light === "number" ? `${Math.round(d.light)}` : "–" }), h("span", { text: "Light (lx)" }))));
+    }
+  } else if (d.kind === "Light") {
+    rows.push(h("div", { class: "kv" }, h("span", { text: "Light" }), pill(d.on ? "on" : "off", d.on ? "warn" : "off")));
+    rows.push(h("div", { class: "kv" }, h("span", { text: "Mode" }), h("b", { text: [d.mode, d.when].filter(Boolean).join(" · ") || "–" })));
+    if (typeof d.pir === "number") rows.push(h("div", { class: "kv" }, h("span", { text: "Motion sensitivity" }), h("b", { text: `${d.pir}%` })));
+    rows.push(h("div", { class: "kv" }, h("span", { text: "Last motion" }), h("b", { text: d.last_motion ? ago(d.last_motion) : "–" })));
+  } else if (d.kind === "Chime") {
+    rows.push(h("div", { class: "kv" }, h("span", { text: "Volume" }), h("b", { text: d.volume ?? "–" })));
+    rows.push(h("div", { class: "kv" }, h("span", { text: "Linked doorbells" }), h("b", { text: d.cameras ?? "–" })));
+  } else if (d.kind === "Siren") {
+    rows.push(h("div", { class: "kv" }, h("span", { text: "Status" }), pill(d.active ? "sounding" : "quiet", d.active ? "crit" : "ok")));
+    rows.push(h("div", { class: "kv" }, h("span", { text: "Volume" }), h("b", { text: d.volume ?? "–" })));
+    if (d.connection) rows.push(h("div", { class: "kv" }, h("span", { text: "Connection" }), h("b", { text: d.connection })));
+  }
+  return h("div", { class: `card ${d.leak || d.active ? "alarmed" : ""}` },
+    h("div", { class: "dev" }, h("div", { class: "dev-ico" }, icon(protectIcon(d.kind, d))),
+      h("div", {}, h("div", { class: "dev-name", text: d.name }),
+        d.model && d.model.toLowerCase() !== d.kind.toLowerCase() ? h("div", { class: "dev-meta", text: d.model }) : null),
+      h("span", { class: "grow" }), pill(d.state)),
+    h("div", { class: "stack mt" }, rows,
+      typeof d.battery === "number" ? h("div", { class: "batt" }, icon("battery"), batteryBar(d.battery)) : null,
+      signalBar(d.signal)));
 }
 
 VIEW_FN.protect = () => {
@@ -562,26 +622,26 @@ VIEW_FN.protect = () => {
   if (!pr) return [b];
   const cams = pr.devices.filter((d) => d.kind === "Camera");
   const sensors = pr.devices.filter((d) => d.kind === "Sensor");
-  const lowBatt = pr.devices.filter((d) => typeof d.battery === "number" && d.battery < 20);
+  const env = sensors.filter((d) => d.env && typeof d.temperature === "number");
+  const lowBatt = pr.devices.filter((d) => d.battery_low || (typeof d.battery === "number" && d.battery < 20));
   const open = sensors.filter((d) => d.open === true);
-  const kinds = [...new Set(pr.devices.map((d) => d.kind))];
+  const others = ["Sensor", "Light", "Siren", "Chime", "Viewer"];
+  const nvr = pr.nvr || {};
+  const alarmText = nvr.breach ? "Breach!" : nvr.external_alarm ? "Alarm Manager" : (nvr.arm_status || "–");
   return [
     b,
     pr.errors?.length ? h("div", { class: "banner info" }, icon("alert"), `Some device types could not be read: ${pr.errors.join("; ")}`) : null,
     kpiRow(
       kpi({ ico: "camera", tone: cams.every((c) => c.state === "online") ? "ok" : "crit", label: "Cameras online", value: `${cams.filter((c) => c.state === "online").length}`, unit: `/ ${cams.length}`, foot: `Protect ${pr.version || ""}` }),
-      kpi({ ico: "sensor", tone: open.length ? "warn" : "ok", label: "Sensors", value: `${open.length}`, unit: "open", foot: `${sensors.length} sensors in total` }),
+      kpi({ ico: "sensor", tone: open.length ? "warn" : "ok", label: "Doors & windows", value: open.length ? `${open.length}` : "Closed", unit: open.length ? "open" : "", foot: `${plural(sensors.filter((d) => d.open !== null && d.open !== undefined).length, "contact sensor", "contact sensors")}` }),
+      env.length ? kpi({ ico: "activity", tone: "teal", label: env.length === 1 ? env[0].name : "Climate", value: `${env[0].temperature.toFixed(1)}°`, foot: `${Math.round(env[0].humidity)}% humidity` }) : null,
       kpi({ ico: "battery", tone: lowBatt.length ? "warn" : "ok", label: "Low batteries", value: `${lowBatt.length}`, foot: "below 20%" }),
-      kpi({ ico: "shield", tone: "teal", label: "Devices", value: `${pr.devices.filter((d) => d.state === "online").length}`, unit: `/ ${pr.devices.length}`, foot: "online" })),
-    kinds.map((k) => section(`${k}s`, null, h("div", { class: "grid g-cards" }, pr.devices.filter((d) => d.kind === k).map((d) =>
-      h("div", { class: "card" },
-        h("div", { class: "dev" }, h("div", { class: "dev-ico" }, icon(protectIcon(d.kind))),
-          h("div", {}, h("div", { class: "dev-name", text: d.name }),
-            d.model && d.model.toLowerCase() !== d.kind.toLowerCase() ? h("div", { class: "dev-meta", text: d.model }) : null),
-          h("span", { class: "grow" }), pill(d.state)),
-        d.open !== null && d.open !== undefined ? h("div", { class: "kv mt" }, h("span", { text: "Contact" }), h("b", { text: d.open ? "Open" : "Closed" })) : null,
-        d.recording ? h("div", { class: "kv mt" }, h("span", { text: "Recording" }), h("b", { text: d.recording })) : null,
-        typeof d.battery === "number" ? h("div", { class: "batt mt" }, icon("battery"), batteryBar(d.battery)) : null))))),
+      kpi({ ico: "shield", tone: nvr.breach ? "crit" : "teal", label: "Alarm", value: alarmText, foot: nvr.external_alarm ? "managed by Alarm Manager" : "Protect arm mode" })),
+    cams.length ? section("Cameras", `snapshots refresh every 30 s`, h("div", { class: "grid g-cams" }, cams.map(cameraCard))) : null,
+    others.map((k) => {
+      const list = pr.devices.filter((d) => d.kind === k);
+      return list.length ? section(`${k}s`, `${list.filter((d) => d.state === "online").length}/${list.length} online`, h("div", { class: "grid g-cards" }, list.map(protectCard))) : null;
+    }),
   ];
 };
 
@@ -691,6 +751,47 @@ function devIcon(d) {
   return "network";
 }
 
+function rate(bps) {
+  if (bps === null || bps === undefined) return "–";
+  const u = ["bps", "Kbps", "Mbps", "Gbps"];
+  let i = 0, n = bps;
+  while (n >= 1000 && i < u.length - 1) { n /= 1000; i++; }
+  return `${n >= 100 || i === 0 ? Math.round(n) : n.toFixed(1)} ${u[i]}`;
+}
+const pctMeter = (v) => (typeof v === "number" ? meter(v / 100) : h("span", { class: "muted", text: "–" }));
+
+function portStrip(ports) {
+  return h("div", { class: "ports" }, ports.map((p) => {
+    const up = p.state === "UP";
+    const fast = (p.speed || 0) >= 10000 ? "x10" : (p.speed || 0) >= 2500 ? "x25" : "";
+    return h("span", { class: `port ${up ? "up" : "down"} ${fast} ${p.connector === "SFPPLUS" ? "sfp" : ""}`,
+      title: `Port ${p.idx}: ${up ? `${p.speed >= 1000 ? `${p.speed / 1000} G` : `${p.speed} M`}` : "down"}${p.connector ? ` · ${p.connector}` : ""}${p.poe ? ` · PoE ${p.poe}` : ""}` },
+    h("i", { text: p.idx }), p.poe && p.poe !== "OFF" ? h("b", { class: "poe" }) : null);
+  }));
+}
+
+function netDeviceCard(d) {
+  const ap = (d.features || []).includes("accessPoint");
+  const ports = d.ports || [];
+  const upPorts = ports.filter((p) => p.state === "UP").length;
+  return h("div", { class: "card" },
+    h("div", { class: "dev" }, h("div", { class: "dev-ico" }, icon(devIcon(d))),
+      h("div", {}, h("div", { class: "dev-name", text: d.name || d.mac }), h("div", { class: "dev-meta", text: d.model || "" })),
+      h("span", { class: "grow" }), pill(d.state === "ONLINE" ? "online" : (d.state || "unknown").toLowerCase())),
+    h("div", { class: "stack mt" },
+      h("div", { class: "kv" }, h("span", { text: isPrivateIp(d.ip) ? "IP" : "WAN IP" }), ipText(d.ip)),
+      h("div", { class: "kv" }, h("span", { text: "Firmware" }), h("b", {}, d.firmware || "–", d.update ? h("span", { class: "pill warn plain mini", text: "update" }) : null)),
+      h("div", { class: "kv" }, h("span", { text: "Uptime" }), h("b", { text: dur(d.uptime) })),
+      d.uplink_to ? h("div", { class: "kv" }, h("span", { text: "Uplink" }), h("b", { text: d.uplink_to })) : null,
+      h("div", { class: "kv" }, h("span", { text: "Traffic" }), h("b", { class: "mono" }, `↓ ${rate(d.rx)}  ↑ ${rate(d.tx)}`)),
+      h("div", { class: "kv-meter" }, h("span", { text: "CPU" }), pctMeter(d.cpu)),
+      h("div", { class: "kv-meter" }, h("span", { text: "RAM" }), pctMeter(d.mem)),
+      ap ? h("div", { class: "kv" }, h("span", { text: "Clients" }), h("b", { text: d.clients })) : null,
+      ap && d.radios?.length ? h("div", { class: "row" }, d.radios.map((r) => h("span", { class: "chip", title: r.standard || "",
+        text: `${r.ghz} GHz · ch ${r.channel ?? "?"} · ${r.width ?? "?"} MHz${typeof r.retries === "number" ? ` · ${r.retries}% retry` : ""}` }))) : null,
+      ports.length ? h("div", {}, h("div", { class: "meter-label" }, h("span", { text: "Ports" }), h("b", { text: `${upPorts} / ${ports.length} up` })), portStrip(ports)) : null));
+}
+
 VIEW_FN.network = () => {
   const uf = src("unifi");
   const b = banner("unifi", "UniFi");
@@ -699,20 +800,39 @@ VIEW_FN.network = () => {
   const types = Object.entries(uf.clients_by_type || {});
   const total = types.reduce((s, [, n]) => s + n, 0) || 1;
   const on = uf.devices.filter((x) => x.state === "ONLINE").length;
+  const updates = uf.devices.filter((x) => x.update).length;
+  const q = (state.q.clients || "").toLowerCase();
+  const kind = state.clientType || "all";
+  const clients = (uf.client_list || []).filter((c) => (kind === "all" || c.type === kind)
+    && (!q || `${c.name} ${c.ip} ${c.via}`.toLowerCase().includes(q)));
+  const seg = h("div", { class: "seg" }, [["all", "All"], ["Wireless", "Wi-Fi"], ["Wired", "Wired"]].map(([k, label]) =>
+    h("button", { class: kind === k ? "on" : "", type: "button", onclick: () => { state.clientType = k; render(); } }, label)));
   return [
     b,
     kpiRow(
-      kpi({ ico: "network", tone: on === uf.devices.length ? "ok" : "warn", label: "Devices online", value: `${on}`, unit: `/ ${uf.devices.length}`, foot: `Site ${uf.site || "default"}` }),
-      kpi({ ico: "users", tone: "teal", label: "Clients", value: `${uf.clients}`, foot: "currently connected" }),
-      kpi({ ico: "shield", label: "UniFi Network", value: uf.version || "–", foot: "application version" })),
+      kpi({ ico: "network", tone: on === uf.devices.length ? "ok" : "warn", label: "Devices online", value: `${on}`, unit: `/ ${uf.devices.length}`, foot: `UniFi Network ${uf.version || ""}` }),
+      kpi({ ico: "users", tone: "teal", label: "Clients", value: `${uf.clients}`, foot: types.map(([t, n]) => `${n} ${t.toLowerCase()}`).join(" · ") }),
+      kpi({ ico: "wifi", label: "Wi-Fi networks", value: `${(uf.wifi || []).filter((w) => w.enabled).length}`, foot: "broadcasting" }),
+      kpi({ ico: "layers", tone: "teal", label: "Networks", value: `${(uf.networks || []).length}`, foot: "VLANs" }),
+      kpi({ ico: "refresh", tone: updates ? "warn" : "ok", label: "Firmware", value: updates ? `${updates}` : "Current", unit: updates ? "updates" : "", foot: updates ? "available" : "all devices" })),
+    section("Devices", null, h("div", { class: "grid g-3" }, uf.devices.map(netDeviceCard))),
+    h("div", { class: "grid g-2 section" },
+      h("div", {}, h("div", { class: "section-head" }, h("h2", { text: "Networks" })),
+        h("div", { class: "card flush" }, table(["Name", "VLAN", "Status"], (uf.networks || []).map((n) => [
+          h("div", { class: "cell-name" }, n.name, n.default ? h("span", { class: "chip", text: "default" }) : null),
+          h("td", { class: "num mono", text: n.vlan ?? "–" }), pill(n.enabled ? "enabled" : "disabled", n.enabled ? "ok" : "off")]), "No networks"))),
+      h("div", {}, h("div", { class: "section-head" }, h("h2", { text: "Wi-Fi" })),
+        h("div", { class: "card flush" }, table(["SSID", "Security", "Bands", "Network"], (uf.wifi || []).map((w) => [
+          h("div", { class: "cell-name" }, h("span", { class: `dot ${w.enabled ? "ok" : ""}` }), w.name),
+          h("span", { class: "tiny", text: w.security }), h("div", { class: "row" }, w.bands.map((g) => h("span", { class: "chip", text: `${g}` }))), w.network]), "No Wi-Fi")))),
     types.length ? section("Clients by connection", null, h("div", { class: "card" },
       h("div", { class: "stackbar" }, types.map(([, n], i) => h("span", { style: { width: pct(n / total), background: colors[i % colors.length] } }))),
       h("div", { class: "legend" }, types.map(([t, n], i) => h("span", {}, h("i", { style: { background: colors[i % colors.length] } }), `${t} ${n}`))))) : null,
-    section("Devices", null, h("div", { class: "grid g-cards" }, uf.devices.map((d) => h("div", { class: "card" },
-      h("div", { class: "dev" }, h("div", { class: "dev-ico" }, icon(devIcon(d))),
-        h("div", {}, h("div", { class: "dev-name", text: d.name || d.mac }), h("div", { class: "dev-meta", text: d.model || "" })),
-        h("span", { class: "grow" }), pill(d.state === "ONLINE" ? "online" : (d.state || "unknown").toLowerCase())),
-      h("div", { class: "kv mt" }, h("span", { text: isPrivateIp(d.ip) ? "IP" : "WAN IP" }), ipText(d.ip)))))),
+    uf.client_list ? section("Clients", `${clients.length} shown`,
+      h("div", { class: "toolbar" }, searchBox("clients", "Filter by name, IP or device…"), seg),
+      h("div", { class: "card flush mt" }, table(["Name", "Type", "IP", "Connected to", "Since"], clients.map((c) => [
+        h("div", { class: "cell-name" }, icon(c.type === "Wired" ? "switch" : "wifi"), c.name || "–"),
+        c.type, ipText(c.ip), c.via || "–", h("span", { class: "muted", text: c.since ? ago(Date.parse(c.since) / 1000) : "–" })]), "No clients match"))) : null,
   ];
 };
 

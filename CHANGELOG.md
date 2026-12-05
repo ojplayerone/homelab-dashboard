@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ## [Unreleased] - planned 1.1.0 (released after testing on a real lab)
 
 ### Added
+- **UniFi → Network** details: per-device CPU, RAM, uptime, firmware (with update flag), uplink and traffic; switch port map with speed and PoE; AP radios with channel, width and retry rate; networks (VLANs), Wi-Fi networks and a searchable client list.
+- **UniFi → Protect** details: camera snapshots (proxied through the dashboard and cached, only for known camera IDs), smart and audio detection, climate readings, signal strength, lights, chimes and sirens; alerts for sounding sirens, leaks, tampering and alarm breaches.
+- `python -m app.cli inspect unifi|protect` shows which fields your API returns, with private values masked.
 - **UniFi → Protect** page: cameras, sensors, lights and chimes with state, recording mode, contact and battery (UniFi Protect Integration API, same API key as Network).
 - **UniFi → Drive** page: NAS status plus NFS/SMB share and PBS datastore usage (UniFi Drive has no public API yet).
 - **VMs** page: all VMs and LXC containers with a VM/LXC filter, resources assigned and the age of each guest's last PBS backup.
@@ -21,6 +24,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - "Home" renamed to "Home Assistant". The guest table moved from the Proxmox page to the new VMs page.
 - Tile rows are balanced (e.g. 4 + 4 instead of 7 + 1) and adapt to the window width.
 - Correct singular/plural wording in tile footers.
+- Public IPs are hidden until clicked. UniFi and Protect refresh every 60 s with limited parallel requests, to stay under their rate limits.
 - Short tile rows no longer stretch across the whole page (at least 4 columns when they fit).
 - `proxmox.hide_storage` option to leave unused storages (e.g. `local`, `local-lvm`) out of the Proxmox page, Drive page and alerts.
 - Python dependencies and GitHub Actions updated (Dependabot).
