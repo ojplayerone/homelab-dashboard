@@ -562,6 +562,11 @@ function signalBar(q) {
   return h("div", { class: "kv-meter" }, h("span", { text: "Signal" }), meter(q / 100, `${q}%`, 2, 2));
 }
 
+const DETECT = { alrmSmoke: "smoke alarm", alrmCmonx: "CO alarm", alrmSiren: "siren", alrmBabyCry: "baby cry",
+  alrmSpeak: "speech", alrmBark: "dog bark", alrmBurglar: "burglar alarm", alrmCarHorn: "car horn",
+  alrmGlassBreak: "glass break", licensePlate: "license plate" };
+const detectLabel = (t) => DETECT[t] || String(t).replace(/^alrm/, "").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/_/g, " ").toLowerCase();
+
 function cameraCard(d) {
   const slot = Math.floor(Date.now() / 30000);
   const img = d.snapshot ? h("img", { class: "snap", alt: `${d.name} snapshot`, loading: "lazy", src: `/api/protect/snapshot/${encodeURIComponent(d.id)}?t=${slot}` }) : null;
@@ -576,8 +581,10 @@ function cameraCard(d) {
         d.hdr ? h("span", { class: "chip", text: `HDR ${d.hdr}` }) : null,
         d.package_cam ? h("span", { class: "chip", text: "Package cam" }) : null,
         d.speaker ? h("span", { class: "chip", text: "Speaker" }) : null),
-      d.smart?.length ? h("div", { class: "kv mt" }, h("span", { text: "Smart detect" }), h("b", { text: d.smart.join(", ") })) : null,
-      d.smart_audio?.length ? h("div", { class: "kv" }, h("span", { text: "Audio detect" }), h("b", { text: d.smart_audio.join(", ").replace(/_/g, " ") })) : null));
+      d.smart?.length ? h("div", { class: "detect mt" }, h("span", { class: "l", text: "Smart detect" }),
+        h("div", { class: "row" }, d.smart.map((t) => h("span", { class: "chip", text: detectLabel(t) })))) : null,
+      d.smart_audio?.length ? h("div", { class: "detect" }, h("span", { class: "l", text: "Audio detect" }),
+        h("div", { class: "row" }, d.smart_audio.map((t) => h("span", { class: "chip", text: detectLabel(t) })))) : null));
 }
 
 function protectCard(d) {
@@ -604,7 +611,7 @@ function protectCard(d) {
   } else if (d.kind === "Siren") {
     rows.push(h("div", { class: "kv" }, h("span", { text: "Status" }), pill(d.active ? "sounding" : "quiet", d.active ? "crit" : "ok")));
     rows.push(h("div", { class: "kv" }, h("span", { text: "Volume" }), h("b", { text: d.volume ?? "–" })));
-    if (d.connection) rows.push(h("div", { class: "kv" }, h("span", { text: "Connection" }), h("b", { text: d.connection })));
+    if (d.connection && !/^[a-z]+\d+$/i.test(d.connection)) rows.push(h("div", { class: "kv" }, h("span", { text: "Connection" }), h("b", { text: d.connection })));
   }
   return h("div", { class: `card ${d.leak || d.active ? "alarmed" : ""}` },
     h("div", { class: "dev" }, h("div", { class: "dev-ico" }, icon(protectIcon(d.kind, d))),
@@ -760,13 +767,15 @@ function rate(bps) {
 }
 const pctMeter = (v) => (typeof v === "number" ? meter(v / 100) : h("span", { class: "muted", text: "–" }));
 
+const poeOn = (v) => v === true || ["UP", "ON", "ACTIVE", "POWERED"].includes(String(v || "").toUpperCase());
+
 function portStrip(ports) {
   return h("div", { class: "ports" }, ports.map((p) => {
     const up = p.state === "UP";
     const fast = (p.speed || 0) >= 10000 ? "x10" : (p.speed || 0) >= 2500 ? "x25" : "";
     return h("span", { class: `port ${up ? "up" : "down"} ${fast} ${p.connector === "SFPPLUS" ? "sfp" : ""}`,
-      title: `Port ${p.idx}: ${up ? `${p.speed >= 1000 ? `${p.speed / 1000} G` : `${p.speed} M`}` : "down"}${p.connector ? ` · ${p.connector}` : ""}${p.poe ? ` · PoE ${p.poe}` : ""}` },
-    h("i", { text: p.idx }), p.poe && p.poe !== "OFF" ? h("b", { class: "poe" }) : null);
+      title: `Port ${p.idx}: ${up ? `${p.speed >= 1000 ? `${p.speed / 1000} G` : `${p.speed} M`}` : "down"}${p.connector ? ` · ${p.connector}` : ""}${poeOn(p.poe) ? " · PoE on" : ""}` },
+    h("i", { text: p.idx }), poeOn(p.poe) ? h("b", { class: "poe" }) : null);
   }));
 }
 

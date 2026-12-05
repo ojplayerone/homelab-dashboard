@@ -106,11 +106,13 @@ async def fetch(cfg: dict) -> dict:
                  "default": n.get("default"), "management": n.get("management")}
                 for n in (networks or {}).get("data", [])]
     net_names = {n["id"]: n["name"] for n in net_rows}
+    default_net = next((n["name"] for n in net_rows if n.get("default")), None) or next(
+        (n["name"] for n in net_rows if n.get("vlan") == 1), "default")
     net_rows.sort(key=lambda n: n["vlan"] if isinstance(n["vlan"], int) else 0)
     wifi_rows = [{"name": w.get("name"), "enabled": w.get("enabled"),
                   "security": ((w.get("securityConfiguration") or {}).get("type") or "").replace("_", " "),
                   "bands": w.get("broadcastingFrequenciesGHz") or [],
-                  "network": net_names.get((w.get("network") or {}).get("networkId"), "default")}
+                  "network": net_names.get((w.get("network") or {}).get("networkId"), default_net)}
                  for w in (wifi or {}).get("data", [])]
 
     for n in net_rows:
