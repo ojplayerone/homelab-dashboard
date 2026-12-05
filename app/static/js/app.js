@@ -69,15 +69,16 @@ const VIEWS = [
   { id: "services", label: "Services", icon: "globe", group: "Shortcuts", src: ["services"] },
   { id: "notes", label: "Notes", icon: "book", group: "Shortcuts" },
   { id: "alerts", label: "Alerts", icon: "bell", group: "_alerts" },
+  { id: "updates", label: "Updates", icon: "download", group: "_alerts" },
 ];
 // Where each alert source lives, so an alert can link to its page.
-const SOURCE_VIEW = { proxmox: "compute", pbs: "backups", portainer: "containers", docker: "containers", unifi: "network",
+const SOURCE_VIEW = { pve_updates: "updates", portainer_updates: "updates", proxmox: "compute", pbs: "backups", portainer: "containers", docker: "containers", unifi: "network",
   protect: "protect", github: "github", homeassistant: "home", services: "services" };
 const PARENTS = { unifi: { label: "UniFi", icon: "wifi" } };
 const state = {
   data: null, view: "overview", lastOk: 0, loading: false,
   q: { guests: "", containers: "", notes: "", clients: "" }, showStopped: true,
-  history: {}, note: null, notes: null, guestType: "all",
+  history: {}, note: null, notes: null, guestType: "all", layout: {}, editing: false,
   open: (() => { try { return JSON.parse(localStorage.getItem("hd-nav") || "{}"); } catch (e) { return {}; } })(),
 };
 
@@ -85,6 +86,8 @@ const state = {
 function buildChrome() {
   $("brand-mark").append(icon("layers"));
   $("refresh-btn").append(icon("refresh"));
+  $("edit-btn").append(icon("move"));
+  $("edit-btn").addEventListener("click", () => setEditing(!state.editing));
   $("logout-btn").append(icon("logout"));
   setThemeIcon();
   $("theme-btn").addEventListener("click", () => {
@@ -119,6 +122,14 @@ function renderNav() {
   };
   const mineOf = (v) => (v.id === "alerts" ? alerts : alerts.filter((a) => (v.src || []).includes(a.source)));
   for (const v of VIEWS) {
+    if (v.id === "updates") {
+      const ups = state.data?.updates || [];
+      nav.append(h("a", { href: "#updates", class: `nav-alerts nav-updates ${ups.length ? "has" : "clear"} ${state.view === "updates" ? "active" : ""}`,
+        title: ups.length ? `${ups.length} update${ups.length === 1 ? "" : "s"} available` : "Everything up to date" },
+        icon("download"), h("span", { text: "Updates" }),
+        ups.length ? h("span", { class: "alert-count", text: ups.length > 99 ? "99+" : ups.length }) : h("span", { class: "alert-ok", text: "0" })));
+      continue;
+    }
     if (v.id === "alerts") {
       const crit = alerts.some((a) => a.level === "critical");
       const tone = !alerts.length ? "clear" : crit ? "crit" : "warn";
@@ -254,10 +265,71 @@ function spark(values) {
 }
 
 function kpi({ ico, tone = "", label, value, unit, foot, go }) {
-  return h("div", { class: `card kpi ${go ? "link clickable" : ""}`, onclick: go ? () => (location.hash = go) : null },
+  return h("div", { class: `card kpi ${go ? "link clickable" : ""}`, "data-key": label,
+    onclick: go ? () => { if (!state.editing) location.hash = go; } : null },
     h("div", { class: "kpi-top" }, h("div", { class: `kpi-ico ${tone}` }, icon(ico)), label),
     h("div", { class: "kpi-val" }, value, unit ? h("small", { text: ` ${unit}` }) : null),
     h("div", { class: "kpi-foot", text: foot || "" }));
+}
+
+/* ---------- movable cards: layout saved on the server so it follows you between devices */
+const keyed = (el, key) => { if (el) el.dataset.key = String(key); return el; };
+function sortGrid(id, grid) {
+  grid.dataset.sort = id;
+  grid.classList.add("sortable");
+  const order = state.layout[id];
+  if (Array.isArray(order) && order.length) {
+    const pos = new Map(order.map((k, i) => [k, i]));
+    const kids = [...grid.children];
+    kids.sort((a, b) => (pos.has(a.dataset.key) ? pos.get(a.dataset.key) : 1e6 + kids.indexOf(a))
+      - (pos.has(b.dataset.key) ? pos.get(b.dataset.key) : 1e6 + kids.indexOf(b)));
+    grid.append(...kids);
+  }
+  return grid;
+}
+async function saveLayout(id, order) {
+  if (order.length) state.layout[id] = order; else delete state.layout[id];
+  try {
+    await fetch("/api/layout", { method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json", "X-Requested-With": "homelab-dashboard" },
+      body: JSON.stringify({ id, order }) });
+  } catch (e) { /* keeps working locally */ }
+}
+let drag = null;
+document.addEventListener("pointerdown", (e) => {
+  if (!document.body.classList.contains("editing") || e.button !== 0) return;
+  const card = e.target.closest(".sortable > [data-key]");
+  if (!card || e.target.closest("input, button, select, textarea")) return;
+  e.preventDefault();
+  drag = { card, grid: card.parentElement, moved: false };
+  card.classList.add("dragging");
+  card.setPointerCapture?.(e.pointerId);
+});
+document.addEventListener("pointermove", (e) => {
+  if (!drag) return;
+  const under = document.elementFromPoint(e.clientX, e.clientY)?.closest(".sortable > [data-key]");
+  if (!under || under === drag.card || under.parentElement !== drag.grid) return;
+  const r = under.getBoundingClientRect();
+  const sameRow = e.clientY > r.top && e.clientY < r.bottom;
+  const after = sameRow ? e.clientX > r.left + r.width / 2 : e.clientY > r.top + r.height / 2;
+  under.parentElement.insertBefore(drag.card, after ? under.nextSibling : under);
+  drag.moved = true;
+});
+document.addEventListener("pointerup", () => {
+  if (!drag) return;
+  drag.card.classList.remove("dragging");
+  if (drag.moved) saveLayout(drag.grid.dataset.sort, [...drag.grid.children].map((c) => c.dataset.key).filter(Boolean));
+  drag = null;
+});
+document.addEventListener("click", (e) => {
+  if (document.body.classList.contains("editing") && e.target.closest(".sortable a, .sortable img")) e.preventDefault();
+}, true);
+function setEditing(on) {
+  state.editing = on;
+  document.body.classList.toggle("editing", on);
+  $("edit-btn").classList.toggle("on", on);
+  $("edit-btn").title = on ? "Done editing" : "Edit layout";
+  render();
 }
 
 // Tiles in even rows: e.g. 8 tiles -> 4 + 4 instead of 7 + 1.
@@ -265,6 +337,7 @@ const TILE_MIN = 170;
 function kpiRow(...tiles) {
   const list = tiles.flat(Infinity).filter(Boolean);
   const el = h("div", { class: "grid g-kpi balanced", "data-n": list.length }, list);
+  sortGrid(`${state.view}:tiles`, el);
   balance(el);
   return el;
 }
@@ -390,11 +463,11 @@ VIEW_FN.overview = () => {
   }
 
   const cluster = px
-    ? section("Cluster", `${px.cluster.name || ""} · ${px.nodes.length} nodes`, h("div", { class: "grid g-3" }, px.nodes.map((n) => nodeCard(n, px.guests))))
+    ? section("Cluster", `${px.cluster.name || ""} · ${px.nodes.length} nodes`, sortGrid("overview:nodes", h("div", { class: "grid g-3" }, px.nodes.map((n) => keyed(nodeCard(n, px.guests), n.name)))))
     : h("div", { class: "section" }, banner("proxmox", "Proxmox"));
   const services = sv
     ? h("div", {}, h("div", { class: "section-head" }, h("h2", { text: "Services" }), h("span", { class: "tag", text: `${sv.services.filter((x) => x.state === "up").length}/${sv.services.length} up` })),
-      h("div", { class: "grid g-cards" }, sv.services.map(svcTile)))
+      sortGrid("overview:services", h("div", { class: "grid g-cards" }, sv.services.map((s) => keyed(svcTile(s), s.name)))))
     : h("div", {}, banner("services", "Service checks"));
   const name = d.user || "";
 
@@ -428,13 +501,13 @@ VIEW_FN.compute = () => {
       kpi({ ico: "layers", tone: "teal", label: "Cluster memory", value: pct(frac(memUsed, memMax)), foot: `${bytes(memUsed)} of ${bytes(memMax)}` }),
       kpi({ ico: "replicate", tone: replFail ? "warn" : "ok", label: "Replication", value: `${px.replication.length - replFail}`, unit: `/ ${px.replication.length} OK`, foot: "jobs across all nodes" }),
       kpi({ ico: "monitor", tone: "teal", label: "Guests", value: `${px.guests.filter((g) => g.status === "running").length}`, unit: `/ ${px.guests.length}`, foot: "running · see VMs", go: "vms" })),
-    section("Nodes", null, h("div", { class: "grid g-3" }, px.nodes.map((n) => nodeCard(n, px.guests)))),
-    section("Storage", null, h("div", { class: "grid g-3" }, Object.entries(byStore).map(([name, list]) =>
-      h("div", { class: "card" },
+    section("Nodes", null, sortGrid("compute:nodes", h("div", { class: "grid g-3" }, px.nodes.map((n) => keyed(nodeCard(n, px.guests), n.name))))),
+    section("Storage", null, sortGrid("compute:storage", h("div", { class: "grid g-3" }, Object.entries(byStore).map(([name, list]) =>
+      keyed(h("div", { class: "card" },
         h("div", { class: "card-title" }, icon("disk"), name, h("span", { class: "sub", text: list[0].shared ? "shared" : list[0].plugin || "" })),
         h("div", { class: "stack" }, list.map((s) => h("div", {},
           h("div", { class: "meter-label" }, h("span", { text: s.shared ? "all nodes" : s.node }), h("b", { text: `${bytes(s.disk)} / ${bytes(s.maxdisk)}` })),
-          meter(frac(s.disk, s.maxdisk), undefined, 0.75, 0.85)))))))),
+          meter(frac(s.disk, s.maxdisk), undefined, 0.75, 0.85))))), name))))),
     section("Replication", replFail ? `${replFail} failing` : "all healthy",
       h("div", { class: "card flush" }, table(["Job", "Guest", "Target", "Last sync", "Status"], px.replication.map((r) => [
         h("span", { class: "mono", text: r.id }), `${r.guest} ${guestName[String(r.guest)] || ""}`, r.target, ago(r.last_sync),
@@ -569,7 +642,9 @@ const detectLabel = (t) => DETECT[t] || String(t).replace(/^alrm/, "").replace(/
 
 function cameraCard(d) {
   const slot = Math.floor(Date.now() / 30000);
-  const img = d.snapshot ? h("img", { class: "snap", alt: `${d.name} snapshot`, loading: "lazy", src: `/api/protect/snapshot/${encodeURIComponent(d.id)}?t=${slot}` }) : null;
+  const img = d.snapshot ? h("img", { class: "snap clickable", alt: `${d.name} snapshot`, loading: "lazy", title: "Open live view",
+    src: `/api/protect/snapshot/${encodeURIComponent(d.id)}?t=${slot}` }) : null;
+  if (img) img.addEventListener("click", () => openLive(d));
   if (img) img.addEventListener("error", () => img.replaceWith(h("div", { class: "snap empty" }, icon("camera"), "No snapshot")));
   return h("div", { class: "card flush cam" },
     img || h("div", { class: "snap empty" }, icon("camera"), d.state === "online" ? "No snapshot" : "Offline"),
@@ -585,6 +660,42 @@ function cameraCard(d) {
         h("div", { class: "row" }, d.smart.map((t) => h("span", { class: "chip", text: detectLabel(t) })))) : null,
       d.smart_audio?.length ? h("div", { class: "detect" }, h("span", { class: "l", text: "Audio detect" }),
         h("div", { class: "row" }, d.smart_audio.map((t) => h("span", { class: "chip", text: detectLabel(t) })))) : null));
+}
+
+// Near-live view: a large snapshot refreshed about every 2 s while the window is open.
+let liveTimer = null;
+function closeLive() {
+  clearTimeout(liveTimer);
+  liveTimer = null;
+  document.querySelector(".live-modal")?.remove();
+  document.removeEventListener("keydown", liveKeys);
+}
+function liveKeys(e) { if (e.key === "Escape") closeLive(); }
+function openLive(cam) {
+  closeLive();
+  const img = h("img", { class: "live-img", alt: `${cam.name} live view` });
+  const status = h("span", { class: "tiny muted", text: "connecting…" });
+  const modal = h("div", { class: "live-modal", role: "dialog", "aria-label": `${cam.name} live view`,
+    onclick: (e) => { if (e.target === modal) closeLive(); } },
+  h("div", { class: "live-box" },
+    h("div", { class: "live-head" }, h("span", { class: "dot ok" }), h("b", { text: cam.name }), h("span", { class: "chip", text: "≈ live · every 2 s" }),
+      h("span", { class: "grow" }), status,
+      h("button", { class: "icon-btn", type: "button", title: "Close (Esc)", onclick: closeLive }, icon("x"))),
+    img));
+  document.body.append(modal);
+  document.addEventListener("keydown", liveKeys);
+  const tick = () => {
+    const next = new Image();
+    const started = Date.now();
+    next.onload = () => {
+      img.src = next.src;
+      status.textContent = `updated ${new Date().toLocaleTimeString()}`;
+      liveTimer = setTimeout(tick, Math.max(0, 2000 - (Date.now() - started)));
+    };
+    next.onerror = () => { status.textContent = "no picture, retrying…"; liveTimer = setTimeout(tick, 4000); };
+    next.src = `/api/protect/snapshot/${encodeURIComponent(cam.id)}?live=true&t=${Date.now()}`;
+  };
+  tick();
 }
 
 function protectCard(d) {
@@ -632,7 +743,8 @@ VIEW_FN.protect = () => {
   const env = sensors.filter((d) => d.env && typeof d.temperature === "number");
   const lowBatt = pr.devices.filter((d) => d.battery_low || (typeof d.battery === "number" && d.battery < 20));
   const open = sensors.filter((d) => d.open === true);
-  const others = ["Sensor", "Light", "Siren", "Chime", "Viewer"];
+  const sensorsList = pr.devices.filter((d) => d.kind === "Sensor");
+  const extras = pr.devices.filter((d) => ["Light", "Siren", "Chime", "Viewer"].includes(d.kind));
   const nvr = pr.nvr || {};
   const alarmText = nvr.breach ? "Breach!" : nvr.external_alarm ? "Alarm Manager" : (nvr.arm_status || "–");
   return [
@@ -644,11 +756,12 @@ VIEW_FN.protect = () => {
       env.length ? kpi({ ico: "activity", tone: "teal", label: env.length === 1 ? env[0].name : "Climate", value: `${env[0].temperature.toFixed(1)}°`, foot: `${Math.round(env[0].humidity)}% humidity` }) : null,
       kpi({ ico: "battery", tone: lowBatt.length ? "warn" : "ok", label: "Low batteries", value: `${lowBatt.length}`, foot: "below 20%" }),
       kpi({ ico: "shield", tone: nvr.breach ? "crit" : "teal", label: "Alarm", value: alarmText, foot: nvr.external_alarm ? "managed by Alarm Manager" : "Protect arm mode" })),
-    cams.length ? section("Cameras", `snapshots refresh every 30 s`, h("div", { class: "grid g-cams" }, cams.map(cameraCard))) : null,
-    others.map((k) => {
-      const list = pr.devices.filter((d) => d.kind === k);
-      return list.length ? section(`${k}s`, `${list.filter((d) => d.state === "online").length}/${list.length} online`, h("div", { class: "grid g-cards" }, list.map(protectCard))) : null;
-    }),
+    cams.length ? section("Cameras", "snapshots refresh every 30 s · click a picture for the live view",
+      sortGrid("protect:cameras", h("div", { class: "grid g-cams" }, cams.map((d) => keyed(cameraCard(d), d.id))))) : null,
+    sensorsList.length ? section("Sensors", `${sensorsList.filter((d) => d.state === "online").length}/${sensorsList.length} online`,
+      sortGrid("protect:sensors", h("div", { class: "grid g-cards" }, sensorsList.map((d) => keyed(protectCard(d), d.id))))) : null,
+    extras.length ? section("Lights, sirens & chimes", `${extras.filter((d) => d.state === "online").length}/${extras.length} online`,
+      sortGrid("protect:extras", h("div", { class: "grid g-cards" }, extras.map((d) => keyed(protectCard(d), d.id))))) : null,
   ];
 };
 
@@ -711,7 +824,7 @@ VIEW_FN.github = () => {
       kpi({ ico: "shieldcheck", tone: passing === repos.filter((r) => r.ci).length ? "ok" : "warn", label: "CI passing", value: `${passing}`, unit: `/ ${repos.filter((r) => r.ci).length}`, foot: "default branch" }),
       kpi({ ico: "pr", tone: "teal", label: "Open pull requests", value: `${prs}`, foot: "across all repos" }),
       kpi({ ico: "alert", tone: alerts ? "warn" : "ok", label: "Dependabot alerts", value: `${alerts}`, foot: "open vulnerabilities" })),
-    section("Repositories", null, h("div", { class: "grid g-3" }, repos.map((r) => h("div", { class: "card" },
+    section("Repositories", null, sortGrid("github:repos", h("div", { class: "grid g-3" }, repos.map((r) => keyed(h("div", { class: "card" },
       h("div", { class: "repo-head" }, icon("branch"), ext(r.url, h("span", { class: "repo-name", text: r.name })),
         h("span", { class: "grow" }), r.error ? pill("error", "crit") : pill(r.private ? "private" : "public", r.private ? "off" : "ok")),
       h("div", { class: "repo-desc", text: r.error || r.description || "" }),
@@ -724,7 +837,7 @@ VIEW_FN.github = () => {
           r.dependabot_alerts === null || r.dependabot_alerts === undefined ? h("span", { class: "muted", text: "no access" })
             : r.dependabot_alerts ? pill(`${r.dependabot_alerts} open`, "warn") : pill("none", "ok")))),
       r.error ? null : h("div", { class: "kv mt" }, h("span", { text: [r.language, r.stars ? `★ ${r.stars}` : null].filter(Boolean).join(" · ") || " " }),
-        h("b", { text: r.pushed_at ? `pushed ${ago(Date.parse(r.pushed_at) / 1000)}` : "" })))))),
+        h("b", { text: r.pushed_at ? `pushed ${ago(Date.parse(r.pushed_at) / 1000)}` : "" }))), r.full_name))))),
   ];
 };
 
@@ -824,7 +937,7 @@ VIEW_FN.network = () => {
       kpi({ ico: "wifi", label: "Wi-Fi networks", value: `${(uf.wifi || []).filter((w) => w.enabled).length}`, foot: "broadcasting" }),
       kpi({ ico: "layers", tone: "teal", label: "Networks", value: `${(uf.networks || []).length}`, foot: "VLANs" }),
       kpi({ ico: "refresh", tone: updates ? "warn" : "ok", label: "Firmware", value: updates ? `${updates}` : "Current", unit: updates ? "updates" : "", foot: updates ? "available" : "all devices" })),
-    section("Devices", null, h("div", { class: "grid g-3" }, uf.devices.map(netDeviceCard))),
+    section("Devices", null, sortGrid("network:devices", h("div", { class: "grid g-3" }, uf.devices.map((d) => keyed(netDeviceCard(d), d.id || d.name))))),
     h("div", { class: "grid g-2 section" },
       h("div", {}, h("div", { class: "section-head" }, h("h2", { text: "Networks" })),
         h("div", { class: "card flush" }, table(["Name", "VLAN", "Status"], (uf.networks || []).map((n) => [
@@ -878,9 +991,9 @@ VIEW_FN.home = () => {
           h("div", { class: "kv" }, h("span", { text: "Lights on" }), h("b", { text: ha.lights_on })),
           h("div", { class: "kv" }, h("span", { text: "Unavailable" }), h("b", { text: ha.unavailable_count }))))),
     sensors.length ? section("Doors, windows & motion", open ? `${open} open / active` : "all closed",
-      h("div", { class: "grid g-cards" }, sensors.map((s) => h("div", { class: `sensor ${s.state === "on" ? "open" : ""}` },
+      sortGrid("home:sensors", h("div", { class: "grid g-cards" }, sensors.map((s) => keyed(h("div", { class: `sensor ${s.state === "on" ? "open" : ""}` },
         h("div", { class: "s-ico" }, icon(sensorIcon(s))),
-        h("div", {}, h("div", { text: s.name }), h("div", { class: "s-state", text: s.state === "on" ? (s.device_class === "motion" ? "Motion" : "Open") : s.state === "off" ? (s.device_class === "motion" ? "Clear" : "Closed") : s.state })))))) : null,
+        h("div", {}, h("div", { text: s.name }), h("div", { class: "s-state", text: s.state === "on" ? (s.device_class === "motion" ? "Motion" : "Open") : s.state === "off" ? (s.device_class === "motion" ? "Clear" : "Closed") : s.state }))), s.entity_id))))) : null,
     others.length ? section("Other entities", null, h("div", { class: "card flush" }, table(["Entity", "State"], others.map((e) => [
       h("div", { class: "cell-name" }, e.name, h("span", { class: "sub mono", text: e.entity_id })), `${e.state}${e.unit ? ` ${e.unit}` : ""}`])))) : null,
     ha.unavailable_count ? section("Unavailable entities", `${ha.unavailable_count}`, h("div", { class: "card" },
@@ -905,7 +1018,8 @@ VIEW_FN.services = () => {
   const groups = {};
   for (const s of sv.services) (groups[s.group] ||= []).push(s);
   return [b, Object.entries(groups).map(([g, list]) =>
-    section(g, `${list.filter((x) => x.state === "up").length}/${list.length} up`, h("div", { class: "grid g-cards" }, list.map(svcTile))))];
+    section(g, `${list.filter((x) => x.state === "up").length}/${list.length} up`,
+      sortGrid(`services:${g}`, h("div", { class: "grid g-cards" }, list.map((s) => keyed(svcTile(s), s.name))))))];
 };
 
 VIEW_FN.alerts = () => {
@@ -934,6 +1048,44 @@ VIEW_FN.alerts = () => {
     warn.length ? section("Warnings", `${warn.length}`, h("div", { class: "card" }, h("div", { class: "alerts" }, warn.map(row)))) : null,
     all.length ? section("By source", null, h("div", { class: "row" }, Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([s, n]) =>
       h("span", { class: "chip", text: `${s} · ${n}` })))) : null,
+  ];
+};
+
+const UPDATE_LABEL = { proxmox: "Proxmox nodes", pbs: "Backup Server", unifi: "UniFi firmware", portainer: "Portainer",
+  docker: "Container images", homeassistant: "Home Assistant", github: "GitHub (Dependabot)" };
+const UPDATE_ICON = { proxmox: "server", pbs: "archive", unifi: "network", portainer: "box", docker: "layers",
+  homeassistant: "home", github: "branch" };
+
+VIEW_FN.updates = () => {
+  const ups = state.data.updates || [];
+  const groups = {};
+  for (const u of ups) (groups[u.source] ||= []).push(u);
+  const checked = ["pve_updates", "portainer_updates", "unifi", "homeassistant", "github", "pbs"].filter((s) => state.data.sources[s]);
+  const row = (u) => {
+    const versions = u.current || u.latest ? h("span", { class: "mono tiny" }, `${u.current || "?"}`, u.latest ? ` → ${u.latest}` : "") : null;
+    const list = u.items?.length ? h("details", { class: "pkgs" }, h("summary", { text: `Show ${u.items.length} package${u.items.length === 1 ? "" : "s"}` }),
+      table(["Package", "Installed", "New"], u.items.map((p) => [h("span", { class: "mono", text: p.name }),
+        h("span", { class: "mono muted", text: p.current || "–" }), h("span", { class: "mono", text: p.latest || "–" })]))) : null;
+    return h("div", { class: "update" },
+      h("div", { class: "update-main" },
+        h("div", {}, h("div", { class: "txt" }, h("b", { text: u.name }), versions ? " " : "", versions),
+          u.detail ? h("div", { class: "tiny muted", text: u.detail }) : null),
+        h("span", { class: "grow" }),
+        u.url ? h("a", { class: "chip", href: u.url, target: "_blank", rel: "noopener noreferrer" }, "Open ", icon("external"))
+          : u.view ? h("a", { class: "chip", href: `#${u.view}` }, "Open ", icon("chevron")) : null),
+      list);
+  };
+  return [
+    kpiRow(
+      kpi({ ico: "download", tone: ups.length ? "teal" : "ok", label: "Updates available", value: `${ups.length}`, foot: ups.length ? "across your lab" : "everything is current" }),
+      Object.keys(UPDATE_LABEL).filter((k) => groups[k]).map((k) =>
+        kpi({ ico: UPDATE_ICON[k], tone: "teal", label: UPDATE_LABEL[k], value: `${groups[k].length}`, foot: k === "proxmox" ? "nodes with packages" : "waiting" }))),
+    !ups.length ? h("div", { class: "card section" }, h("div", { class: "empty" }, h("div", { class: "big" }, icon("shieldcheck")),
+      h("b", { text: "Everything is up to date" }), h("span", { class: "tiny", text: `Checked: ${checked.map((s) => s.replace("_updates", "")).join(", ") || "nothing connected yet"}` }))) : null,
+    Object.keys(UPDATE_LABEL).filter((k) => groups[k]).map((k) => section(UPDATE_LABEL[k], `${groups[k].length}`,
+      h("div", { class: "card" }, groups[k][0].help ? h("div", { class: "update-help" }, icon("book"), groups[k][0].help) : null,
+        h("div", { class: "updates" }, groups[k].map(row))))),
+    h("div", { class: "tiny muted section", text: "Proxmox packages are checked every 30 min, container images every hour, the rest every refresh. Nothing is installed from here." }),
   ];
 };
 
@@ -981,6 +1133,7 @@ VIEW_FN.notes = () => {
 
 /* ============================================================ render & routing */
 function render() {
+  if (drag) return;
   if (!state.data && state.view !== "notes") {
     $("content").replaceChildren(h("div", { class: "grid g-kpi" }, [1, 2, 3, 4, 5, 6].map(() => h("div", { class: "skel", style: { height: "118px" } }))));
     return;
@@ -992,6 +1145,16 @@ function render() {
   $("title").textContent = v.label;
   const kids = [];
   if (state.data?.demo) kids.push(h("div", { class: "demo-banner" }, icon("alert"), "Demo mode: sample data, not your lab."));
+  if (state.editing) {
+    kids.push(h("div", { class: "edit-banner" }, icon("move"),
+      h("span", { text: "Drag cards to reorder them within their section. Changes save automatically." }),
+      h("span", { class: "grow" }),
+      h("button", { type: "button", class: "chip", onclick: async () => {
+        for (const id of Object.keys(state.layout).filter((k) => k.startsWith(`${state.view}:`))) await saveLayout(id, []);
+        render();
+      } }, "Reset this page"),
+      h("button", { type: "button", class: "chip on", onclick: () => setEditing(false) }, "Done")));
+  }
   kids.push(...[VIEW_FN[state.view]()].flat(Infinity));
   $("content").replaceChildren(...kids.filter(Boolean));
   if (focusId) {
@@ -1011,6 +1174,10 @@ function route() {
 
 buildChrome();
 route();
+fetch("/api/layout", { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : {})).then((l) => {
+  state.layout = l.layout || {};
+  render();
+}).catch(() => {});
 load();
 (function poll() {
   setTimeout(async () => { if (!document.hidden) await load(); poll(); }, 1000 * (state.data?.refresh || 30));

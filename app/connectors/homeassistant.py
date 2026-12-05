@@ -46,10 +46,18 @@ async def fetch(cfg: dict) -> dict:
     for s in states:
         d = s["entity_id"].split(".")[0]
         domains[d] = domains.get(d, 0) + 1
+    updates = [
+        {"entity_id": s["entity_id"], "title": s.get("attributes", {}).get("title")
+         or s.get("attributes", {}).get("friendly_name") or s["entity_id"],
+         "installed": s.get("attributes", {}).get("installed_version"),
+         "latest": s.get("attributes", {}).get("latest_version"),
+         "in_progress": bool(s.get("attributes", {}).get("in_progress"))}
+        for s in states if s["entity_id"].startswith("update.") and s.get("state") == "on"
+    ]
     lights_on = sum(1 for s in states if s["entity_id"].startswith("light.") and s.get("state") == "on")
     return {
         "version": conf.get("version"), "location": conf.get("location_name"),
         "entities": entities, "entity_count": len(states),
         "unavailable": unavailable[:50], "unavailable_count": len(unavailable),
-        "lights_on": lights_on, "domains": dict(sorted(domains.items(), key=lambda x: -x[1])[:8]),
+        "lights_on": lights_on, "updates": updates, "domains": dict(sorted(domains.items(), key=lambda x: -x[1])[:8]),
     }

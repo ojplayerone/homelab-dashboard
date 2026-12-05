@@ -41,6 +41,9 @@ async def _repo(c, full: str) -> dict:
         "ci": {"status": run.get("status"), "conclusion": run.get("conclusion"), "url": run.get("html_url"),
                "name": run.get("name"), "when": run.get("updated_at")} if isinstance(run, dict) else None,
         "open_prs": len(pulls) if isinstance(pulls, list) else None,
+        "dependency_prs": [{"title": p.get("title"), "url": p.get("html_url"), "number": p.get("number")}
+                           for p in (pulls or []) if isinstance(pulls, list)
+                           and "dependabot" in str((p.get("user") or {}).get("login", ""))],
         "dependabot_alerts": len(alerts) if isinstance(alerts, list) else None,
     }
 

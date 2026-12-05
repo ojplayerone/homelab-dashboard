@@ -113,3 +113,27 @@ def test_public_ip_not_masked_server_side_but_unifi_details_present(client):
     uf = client.get("/api/data").json()["sources"]["unifi"]["data"]
     assert uf["networks"] and uf["wifi"] and uf["client_list"]
     assert any(d["ports"] for d in uf["devices"]) and any(d["radios"] for d in uf["devices"])
+
+
+def test_layout_roundtrip_and_validation(client, tmp_path, monkeypatch):
+    from app import main
+
+    monkeypatch.setattr(main, "LAYOUT_FILE", tmp_path / "layout.json")
+    monkeypatch.setattr(main, "DATA_DIR", tmp_path)
+    login(client)
+    r = client.post("/api/layout", json={"id": "protect:cameras", "order": ["cam2", "cam1"]}, headers=HDR)
+    assert r.status_code == 200 and r.json()["saved"] is True
+    assert client.get("/api/layout").json()["layout"]["protect:cameras"] == ["cam2", "cam1"]
+    assert (tmp_path / "layout.json").exists()
+    assert client.post("/api/layout", json={"id": "../../etc", "order": []}, headers=HDR).status_code == 400
+    assert client.post("/api/layout", json={"id": "x", "order": ["a"]}).status_code == 403  # no custom header
+    client.post("/api/layout", json={"id": "protect:cameras", "order": []}, headers=HDR)
+    assert "protect:cameras" not in client.get("/api/layout").json()["layout"]
+
+
+def test_updates_are_collected(client):
+    login(client)
+    ups = client.get("/api/data").json()["updates"]
+    sources = {u["source"] for u in ups}
+    assert {"proxmox", "unifi", "portainer", "docker", "homeassistant", "github"} <= sources
+    assert all(u["help"] for u in ups)

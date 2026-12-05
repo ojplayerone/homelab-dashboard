@@ -12,6 +12,7 @@ services:
     volumes:
       - ./config:/config:ro
       - ./notes:/notes:ro
+      - dash_data:/data                 # card layout (written by the app)
     read_only: true
     tmpfs:
       - /tmp
@@ -44,5 +45,6 @@ networks:
   dash: {}
 
 volumes:
+  dash_data: {}
   caddy_data: {}
   caddy_config: {}

@@ -107,7 +107,9 @@ def homeassistant() -> dict:
         "entities": [{"entity_id": e, "state": s, "name": n, "device_class": d, "unit": None, "picture": None,
                       "changed": None} for e, s, n, d in ents],
         "entity_count": 412, "unavailable": ["sensor.old_plug_power", "switch.old_plug"], "unavailable_count": 2,
-        "lights_on": 3, "domains": {"sensor": 188, "binary_sensor": 61, "switch": 34, "automation": 22,
+        "lights_on": 3, "updates": [{"entity_id": "update.home_assistant_core_update", "title": "Home Assistant Core",
+                                      "installed": "2026.12.0", "latest": "2026.12.1", "in_progress": False}],
+        "domains": {"sensor": 188, "binary_sensor": 61, "switch": 34, "automation": 22,
                                     "light": 14, "camera": 4, "person": 2, "alarm_control_panel": 1},
     }
 
@@ -194,7 +196,8 @@ def github() -> dict:
          "pushed_at": now, "release": {"tag": "v1.1.0", "url": "https://github.com/example/homelab-dashboard",
                                        "published": now},
          "ci": {"status": "completed", "conclusion": "success", "url": "https://github.com/example/homelab-dashboard",
-                "name": "CI", "when": now}, "open_prs": 1, "dependabot_alerts": 0},
+                "name": "CI", "when": now}, "open_prs": 1, "dependabot_alerts": 0,
+         "dependency_prs": [{"title": "Bump uvicorn from 0.55.0 to 0.56.0", "url": "https://github.com/example", "number": 12}]},
         {"name": "proxmox-rolling-update", "full_name": "example/proxmox-rolling-update",
          "url": "https://github.com/example/proxmox-rolling-update",
          "description": "Update a Proxmox cluster one node at a time", "private": True, "language": "Shell",
@@ -226,5 +229,21 @@ def services() -> dict:
                           "state": "up", "code": 200, "ms": random.randint(3, 40)} for n, u, g, i in rows]}
 
 
+def pve_updates() -> dict:
+    pk = [{"name": "pve-manager", "current": "9.3.1", "latest": "9.3.2", "priority": "optional", "origin": "Proxmox"},
+          {"name": "proxmox-kernel-7.0", "current": "7.0.14-32", "latest": "7.0.15-1", "priority": "optional", "origin": "Proxmox"},
+          {"name": "openssl", "current": "3.5.1-1", "latest": "3.5.1-2", "priority": "important", "origin": "Debian"}]
+    return {"nodes": [{"node": f"pve{i}", "error": None, "packages": pk} for i in (1, 2, 3)]}
+
+
+def portainer_updates() -> dict:
+    return {"instances": [
+        {"name": "docker-host", "url": "https://192.168.1.50:9443", "server": "2.45.4", "latest": "2.46.0", "update": True,
+         "images": [{"container": "jellyfin", "image": "jellyfin/jellyfin:latest", "outdated": True, "stack": "jellyfin"},
+                    {"container": "immich_server", "image": "ghcr.io/immich-app/immich-server:release", "outdated": False,
+                     "stack": "immich"}]}]}
+
+
 SOURCES = {"proxmox": proxmox, "pbs": pbs, "portainer": portainer, "homeassistant": homeassistant,
-           "unifi": unifi, "protect": protect, "github": github, "pulse": pulse, "services": services}
+           "unifi": unifi, "protect": protect, "github": github, "pulse": pulse, "services": services,
+           "pve_updates": pve_updates, "portainer_updates": portainer_updates}

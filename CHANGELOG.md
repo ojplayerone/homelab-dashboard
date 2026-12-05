@@ -8,6 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Added
 - **UniFi → Network** details: per-device CPU, RAM, uptime, firmware (with update flag), uplink and traffic; switch port map with speed and PoE; AP radios with channel, width and retry rate; networks (VLANs), Wi-Fi networks and a searchable client list.
 - **UniFi → Protect** details: camera snapshots (proxied through the dashboard and cached, only for known camera IDs), smart and audio detection, climate readings, signal strength, lights, chimes and sirens; alerts for sounding sirens, leaks, tampering and alarm breaches.
+- **Updates** page and menu item (blue counter) listing Proxmox node packages, PBS packages, UniFi firmware, Portainer and container image updates, Home Assistant updates and Dependabot pull requests, each with how to update. Read-only: nothing is installed from the dashboard.
+- **Edit layout**: drag cards within their section (mouse or touch); the order is saved on the server (`dash_data` volume) so it is the same on every device. "Reset this page" restores the default.
+- **Near-live camera view**: click a snapshot for a large view that refreshes about every 2 s.
+- Lights, sirens and chimes share one section on the Protect page.
 - `python -m app.cli inspect unifi|protect` shows which fields your API returns, with private values masked.
 - **UniFi → Protect** page: cameras, sensors, lights and chimes with state, recording mode, contact and battery (UniFi Protect Integration API, same API key as Network).
 - **UniFi → Drive** page: NAS status plus NFS/SMB share and PBS datastore usage (UniFi Drive has no public API yet).

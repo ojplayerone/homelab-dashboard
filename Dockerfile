@@ -8,7 +8,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /srv
 COPY requirements.txt .
 RUN pip install -r requirements.txt \
- && useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin dashboard
+ && useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin dashboard \
+ && mkdir -p /data && chown 10001:10001 /data
 
 COPY app ./app
 

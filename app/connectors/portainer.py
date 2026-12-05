@@ -43,3 +43,38 @@ async def fetch(instances: list[dict]) -> dict:
         else:
             out.append(res)
     return {"instances": out}
+
+
+async def _updates_one(inst: dict) -> dict:
+    require(inst, "url", "api_key")
+    name = inst.get("name") or inst["url"]
+    async with client(inst["url"], {"X-API-Key": inst["api_key"]}, inst.get("verify_tls", True)) as c:
+        version: dict = {}
+        try:
+            version = await get_json(c, "/api/system/version")
+        except ConnectorError:
+            pass
+        images = []
+        try:
+            for ep in await get_json(c, "/api/endpoints"):
+                eid = ep.get("Id")
+                for ct in await get_json(c, f"/api/endpoints/{eid}/docker/containers/json"):
+                    try:
+                        st = await get_json(c, f"/api/docker/{eid}/containers/{ct['Id']}/image_status")
+                    except ConnectorError:
+                        continue
+                    status = str((st or {}).get("Status") or (st or {}).get("status") or "").lower()
+                    if status in ("outdated", "updated", "uptodate", "up-to-date"):
+                        images.append({"container": (ct.get("Names") or ["?"])[0].lstrip("/"),
+                                       "image": ct.get("Image"), "outdated": status == "outdated",
+                                       "stack": (ct.get("Labels") or {}).get("com.docker.compose.project")})
+        except ConnectorError:
+            pass
+    return {"name": name, "url": inst.get("link") or inst["url"],
+            "server": version.get("ServerVersion"), "latest": version.get("LatestVersion"),
+            "update": bool(version.get("UpdateAvailable")), "images": images}
+
+
+async def fetch_updates(instances: list[dict]) -> dict:
+    results = await asyncio.gather(*(_updates_one(i) for i in instances), return_exceptions=True)
+    return {"instances": [r for r in results if isinstance(r, dict)]}

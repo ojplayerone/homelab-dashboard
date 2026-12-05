@@ -121,6 +121,12 @@ Then delete the local copy. The CA lives in the `caddy_data` volume: back it up,
 
 The name top-left is `site_name` in `config/config.yaml`.
 
+## Layout, updates and live view
+
+- **Edit layout** (move icon, top right): drag cards within a section. The layout is stored in the `dash_data` Docker volume, so it is shared by all your devices. Back it up with the other volumes if you care about it.
+- **Updates** lists what can be updated. Proxmox packages are read from Proxmox's own daily check (every 30 min here), container images are checked hourly through Portainer, the rest on every refresh. Nothing is installed by the dashboard.
+- **Cameras**: click a snapshot for a near-live view (about one picture every 2 seconds). Real video would need a stream converter such as go2rtc and RTSPS enabled in Protect.
+
 ## Notes
 
 Put Markdown files in `notes/` (subfolders allowed, up to 2 levels). They show under **Notes** with full-text search. Relative links between notes (`runbooks/updates.md`) work. Raw HTML in Markdown is not rendered.

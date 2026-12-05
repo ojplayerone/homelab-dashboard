@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import os
+import re
 import sys
 import time
 from collections.abc import Awaitable, Callable
@@ -119,10 +122,12 @@ def _sources() -> dict[str, SourceFn]:
     s: dict[str, SourceFn] = {}
     if lab.get("proxmox"):
         s["proxmox"] = lambda: proxmox.fetch(lab["proxmox"])
+        s["pve_updates"] = lambda: proxmox.fetch_updates(lab["proxmox"])
     if lab.get("pbs"):
         s["pbs"] = lambda: pbs.fetch(lab["pbs"])
     if lab.get("portainer"):
         s["portainer"] = lambda: portainer.fetch(lab["portainer"])
+        s["portainer_updates"] = lambda: portainer.fetch_updates(lab["portainer"])
     if lab.get("homeassistant"):
         s["homeassistant"] = lambda: homeassistant.fetch(lab["homeassistant"])
     if lab.get("unifi"):
@@ -147,6 +152,8 @@ SOURCES: dict[str, SourceFn] = (
 _cache: dict[str, dict[str, Any]] = {}
 # Some sources change slowly or have rate limits, so they refresh less often.
 TTL = {
+    "pve_updates": 1800,        # Proxmox refreshes its package list once a day anyway
+    "portainer_updates": 3600,  # each check asks the image registries
     "github": max(60, int((lab.get("github") or {}).get("refresh_seconds", 300))),
     "unifi": max(REFRESH, int((lab.get("unifi") or {}).get("refresh_seconds", 60))),
     "protect": max(REFRESH, int((lab.get("protect") or {}).get("refresh_seconds", 60)
@@ -193,7 +200,8 @@ def _alerts() -> list[dict]:
 
     for name, entry in _cache.items():
         if not entry.get("ok"):
-            add("critical", name, f"Cannot reach {name}: {entry.get('error')}")
+            level = "warning" if name.endswith("_updates") else "critical"
+            add(level, name, f"Cannot reach {name.replace('_', ' ')}: {entry.get('error')}")
     px = (_cache.get("proxmox") or {}).get("data") or {}
     if px:
         if not px.get("cluster", {}).get("quorate", True):
@@ -271,6 +279,55 @@ def _alerts() -> list[dict]:
     return out
 
 
+UPDATE_HELP = {
+    "proxmox": "Run rolling-update on a node (Proxmox runbook, section 10)",
+    "pbs": "PBS web UI → Administration → Updates, then reboot if a new kernel is listed",
+    "unifi": "UniFi → Devices → select device → Update (or enable auto-update)",
+    "portainer": "Update Runbook, section 2 (Portainer)",
+    "docker": "Portainer → Stacks → stack → Update the stack → Re-pull image",
+    "homeassistant": "Home Assistant → Settings → Updates",
+    "github": "Review and merge the pull request",
+}
+
+
+def _updates() -> list[dict]:
+    out: list[dict] = []
+
+    def add(source: str, name: str, current=None, latest=None, detail: str = "", items=None, url=None, view=None):
+        out.append({"source": source, "name": name, "current": current, "latest": latest, "detail": detail,
+                    "items": items or [], "url": url, "view": view, "help": UPDATE_HELP.get(source, "")})
+
+    for n in ((_cache.get("pve_updates") or {}).get("data") or {}).get("nodes", []):
+        pk = n.get("packages") or []
+        if pk:
+            key = [p["name"] for p in pk if str(p["name"]).startswith(("pve-manager", "proxmox-kernel", "proxmox-ve"))]
+            add("proxmox", f"Node {n['node']}", detail=f"{len(pk)} package{'s' if len(pk) != 1 else ''}"
+                + (f" incl. {', '.join(key[:3])}" if key else ""), items=pk[:60], view="compute")
+    pb = (_cache.get("pbs") or {}).get("data") or {}
+    if pb.get("packages"):
+        add("pbs", "Proxmox Backup Server", detail=f"{len(pb['packages'])} packages", items=pb["packages"][:60],
+            view="backups")
+    for d in ((_cache.get("unifi") or {}).get("data") or {}).get("devices", []):
+        if d.get("update"):
+            add("unifi", d.get("name") or d.get("model"), current=d.get("firmware"), detail=d.get("model") or "",
+                view="network")
+    for inst in ((_cache.get("portainer_updates") or {}).get("data") or {}).get("instances", []):
+        if inst.get("update"):
+            add("portainer", f"Portainer on {inst['name']}", current=inst.get("server"), latest=inst.get("latest"),
+                url=inst.get("url"), view="containers")
+        for img in inst.get("images", []):
+            if img.get("outdated"):
+                add("docker", img["container"], detail=f"{img['image']} on {inst['name']}"
+                    + (f" · stack {img['stack']}" if img.get("stack") else ""), url=inst.get("url"), view="containers")
+    for u in ((_cache.get("homeassistant") or {}).get("data") or {}).get("updates", []):
+        add("homeassistant", u["title"], current=u.get("installed"), latest=u.get("latest"),
+            detail="installing…" if u.get("in_progress") else "", view="home")
+    for r in ((_cache.get("github") or {}).get("data") or {}).get("repos", []):
+        for pr in r.get("dependency_prs") or []:
+            add("github", r["name"], detail=f"#{pr['number']} {pr['title']}", url=pr.get("url"), view="github")
+    return out
+
+
 @app.get("/api/data")
 async def data(force: bool = False) -> dict:
     await _refresh(force)
@@ -280,12 +337,61 @@ async def data(force: bool = False) -> dict:
         "user": settings.display_name or settings.username,
         "sources": {k: {kk: vv for kk, vv in v.items() if kk != "checked"} for k, v in _cache.items()},
         "alerts": _alerts(),
+        "updates": _updates(),
     }
+
+
+# ---------------------------------------------------------------- card layout (saved on the server)
+DATA_DIR = Path(os.environ.get("DASH_DATA_DIR", "/data"))
+LAYOUT_FILE = DATA_DIR / "layout.json"
+_LAYOUT_ID = re.compile(r"^[A-Za-z0-9:_\- .]{1,80}$")
+
+
+def _load_layout() -> dict:
+    try:
+        data = json.loads(LAYOUT_FILE.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+_layout: dict = _load_layout()
+
+
+class LayoutBody(BaseModel):
+    id: str
+    order: list[str] = []
+
+
+@app.get("/api/layout")
+async def get_layout() -> dict:
+    return {"layout": _layout}
+
+
+@app.post("/api/layout")
+async def set_layout(body: LayoutBody) -> dict:
+    if not _LAYOUT_ID.match(body.id) or len(body.order) > 300:
+        raise HTTPException(400, "invalid layout")
+    order = [str(k)[:120] for k in body.order]
+    if order:
+        _layout[body.id] = order
+    else:
+        _layout.pop(body.id, None)
+    saved = True
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = LAYOUT_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(_layout, indent=1), encoding="utf-8")
+        tmp.replace(LAYOUT_FILE)
+    except OSError:
+        saved = False  # read-only or missing volume: layout lives until restart
+    return {"ok": True, "saved": saved}
 
 
 # ---------------------------------------------------------------- Protect camera snapshots (proxied, cached)
 _snap_cache: dict[str, tuple[float, bytes, str]] = {}
 SNAP_TTL = 20
+LIVE_TTL = 1.8
 DEMO_SNAPSHOT = (
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360"><defs><linearGradient id="g" x1="0" y1="0" '
     'x2="1" y2="1"><stop offset="0" stop-color="#1e293b"/><stop offset="1" stop-color="#0f766e"/></linearGradient>'
@@ -295,14 +401,15 @@ DEMO_SNAPSHOT = (
 
 
 @app.get("/api/protect/snapshot/{camera_id}")
-async def protect_snapshot(camera_id: str) -> Response:
+async def protect_snapshot(camera_id: str, live: bool = False) -> Response:
     cams = {d["id"] for d in ((_cache.get("protect") or {}).get("data") or {}).get("devices", [])
             if d.get("kind") == "Camera" and d.get("id")}
     if camera_id not in cams:  # only ids we already know: no arbitrary paths to the console
         raise HTTPException(404, "unknown camera")
     now = time.time()
     hit = _snap_cache.get(camera_id)
-    if not hit or now - hit[0] > SNAP_TTL:
+    # live view refreshes about every 2 s; never faster, to respect Protect's rate limit
+    if not hit or now - hit[0] > (LIVE_TTL if live else SNAP_TTL):
         if settings.demo:
             hit = (now, DEMO_SNAPSHOT.encode(), "image/svg+xml")
         else:

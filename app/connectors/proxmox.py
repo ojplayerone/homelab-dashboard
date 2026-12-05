@@ -89,3 +89,23 @@ async def fetch(cfg: dict) -> dict:
         "storage": storage, "ha": ha_services, "replication": replication,
         "failed_tasks": failed_tasks,
     }
+
+
+async def fetch_updates(cfg: dict) -> dict:
+    """Pending apt packages per node (from Proxmox's own daily apt refresh; reading does not trigger one)."""
+    require(cfg, "url", "token")
+    headers = {"Authorization": f"PVEAPIToken={cfg['token']}"}
+    async with client(cfg["url"], headers, cfg.get("verify_tls", True)) as c:
+        status = (await get_json(c, "/api2/json/cluster/status")).get("data", [])
+        nodes = [s["name"] for s in status if s.get("type") == "node" and s.get("online")]
+
+        async def one(node: str):
+            try:
+                pkgs = (await get_json(c, f"/api2/json/nodes/{node}/apt/update")).get("data", [])
+            except Exception as exc:  # noqa: BLE001
+                return {"node": node, "error": str(exc) if hasattr(exc, "args") else "error", "packages": []}
+            return {"node": node, "error": None, "packages": [
+                {"name": p.get("Package"), "current": p.get("OldVersion"), "latest": p.get("Version"),
+                 "priority": p.get("Priority"), "origin": p.get("Origin")} for p in pkgs]}
+
+        return {"nodes": list(await asyncio.gather(*(one(n) for n in nodes)))}

@@ -20,6 +20,10 @@ async def fetch(cfg: dict) -> dict:
                 return store, []
 
         group_lists = await asyncio.gather(*(groups(s) for s in stores))
+        try:
+            apt = (await get_json(c, "/api2/json/nodes/localhost/apt/update")).get("data", [])
+        except Exception:  # noqa: BLE001 - needs Sys.Audit, optional
+            apt = None
 
     datastores = [
         {"store": u.get("store"), "total": u.get("total", 0), "used": u.get("used", 0),
@@ -35,4 +39,6 @@ async def fetch(cfg: dict) -> dict:
                 "comment": g.get("comment") or "", "owner": g.get("owner"),
             })
     backups.sort(key=lambda b: (b["type"] or "", int(b["id"]) if str(b["id"]).isdigit() else 0))
-    return {"datastores": datastores, "backups": backups}
+    packages = None if apt is None else [
+        {"name": p.get("Package"), "current": p.get("OldVersion"), "latest": p.get("Version")} for p in apt]
+    return {"datastores": datastores, "backups": backups, "packages": packages}
