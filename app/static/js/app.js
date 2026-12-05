@@ -576,7 +576,8 @@ VIEW_FN.protect = () => {
     kinds.map((k) => section(`${k}s`, null, h("div", { class: "grid g-cards" }, pr.devices.filter((d) => d.kind === k).map((d) =>
       h("div", { class: "card" },
         h("div", { class: "dev" }, h("div", { class: "dev-ico" }, icon(protectIcon(d.kind))),
-          h("div", {}, h("div", { class: "dev-name", text: d.name }), h("div", { class: "dev-meta", text: d.model })),
+          h("div", {}, h("div", { class: "dev-name", text: d.name }),
+            d.model && d.model.toLowerCase() !== d.kind.toLowerCase() ? h("div", { class: "dev-meta", text: d.model }) : null),
           h("span", { class: "grow" }), pill(d.state)),
         d.open !== null && d.open !== undefined ? h("div", { class: "kv mt" }, h("span", { text: "Contact" }), h("b", { text: d.open ? "Open" : "Closed" })) : null,
         d.recording ? h("div", { class: "kv mt" }, h("span", { text: "Recording" }), h("b", { text: d.recording })) : null,
@@ -587,6 +588,8 @@ VIEW_FN.protect = () => {
 VIEW_FN.drive = () => {
   const uf = src("unifi"), px = src("proxmox"), pb = src("pbs");
   const nas = (uf?.devices || []).filter((d) => /UNAS|UNVR|NAS|DRIVE/i.test(`${d.model} ${d.name}`));
+  // UNAS units are managed by the Drive app, not Network, so fall back to the service checks.
+  const nasChecks = (src("services")?.services || []).filter((s) => s.icon === "hdd" || /UNAS|NAS|Drive/i.test(s.name));
   const shares = (px?.storage || []).filter((s) => ["nfs", "cifs"].includes(s.plugin));
   const uniqueShares = Object.values(Object.fromEntries(shares.map((s) => [s.storage, s])));
   return [
@@ -597,7 +600,15 @@ VIEW_FN.drive = () => {
       h("div", { class: "dev" }, h("div", { class: "dev-ico" }, icon("hdd")),
         h("div", {}, h("div", { class: "dev-name", text: d.name }), h("div", { class: "dev-meta", text: d.model })),
         h("span", { class: "grow" }), pill(d.state === "ONLINE" ? "online" : (d.state || "unknown").toLowerCase())),
-      h("div", { class: "kv mt" }, h("span", { text: "IP" }), h("b", { class: "mono", text: d.ip || "–" })))))) : null,
+      h("div", { class: "kv mt" }, h("span", { text: "IP" }), ipText(d.ip)))))) : null,
+    !nas.length && nasChecks.length ? section("NAS", "from service checks", h("div", { class: "grid g-cards" }, nasChecks.map((s) =>
+      h("a", { class: "card link", href: s.url, target: "_blank", rel: "noopener noreferrer" },
+        h("div", { class: "dev" }, h("div", { class: "dev-ico" }, icon("hdd")),
+          h("div", {}, h("div", { class: "dev-name", text: s.name }), h("div", { class: "dev-meta", text: (s.url || "").replace(/^https?:\/\//, "") })),
+          h("span", { class: "grow" }), pill(s.state === "up" ? "online" : s.state)),
+        h("div", { class: "kv mt" }, h("span", { text: "Response" }), h("b", { text: s.ms !== null && s.ms !== undefined ? `${s.ms} ms` : "–" })))))) : null,
+    !nas.length && !nasChecks.length ? h("div", { class: "banner info" }, icon("link"),
+      "Add your NAS to services: in config.yaml (icon: hdd) to see its status here.") : null,
     section("Shares used by Proxmox", uniqueShares.length ? `${uniqueShares.length}` : "none",
       uniqueShares.length ? h("div", { class: "grid g-3" }, uniqueShares.map((s) => h("div", { class: "card" },
         h("div", { class: "card-title" }, icon("disk"), s.storage, h("span", { class: "sub", text: s.plugin.toUpperCase() })),
@@ -650,6 +661,27 @@ VIEW_FN.github = () => {
   ];
 };
 
+// Public (internet) IPs are hidden until clicked, so screenshots don't leak them.
+function isPrivateIp(ip) {
+  if (!ip) return true;
+  const m = /^(\d+)\.(\d+)\./.exec(ip);
+  if (!m) return /^(fe80|fc|fd|::1)/i.test(ip);
+  const a = +m[1], b = +m[2];
+  return a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
+    || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254);
+}
+function ipText(ip) {
+  if (!ip) return h("b", { class: "mono", text: "–" });
+  if (isPrivateIp(ip)) return h("b", { class: "mono", text: ip });
+  const el = h("button", { class: "mono reveal", type: "button", title: "Public IP: click to show", text: "••• public" });
+  el.addEventListener("click", () => {
+    const shown = el.dataset.shown === "1";
+    el.dataset.shown = shown ? "0" : "1";
+    el.textContent = shown ? "••• public" : ip;
+  });
+  return el;
+}
+
 function devIcon(d) {
   const m = `${d.model || ""}`.toUpperCase();
   if ((d.features || []).includes("accessPoint") || /^U[67]|AP|NANOHD|LITE/.test(m)) return "wifi";
@@ -680,7 +712,7 @@ VIEW_FN.network = () => {
       h("div", { class: "dev" }, h("div", { class: "dev-ico" }, icon(devIcon(d))),
         h("div", {}, h("div", { class: "dev-name", text: d.name || d.mac }), h("div", { class: "dev-meta", text: d.model || "" })),
         h("span", { class: "grow" }), pill(d.state === "ONLINE" ? "online" : (d.state || "unknown").toLowerCase())),
-      h("div", { class: "kv mt" }, h("span", { text: "IP" }), h("b", { class: "mono", text: d.ip || "–" })))))),
+      h("div", { class: "kv mt" }, h("span", { text: isPrivateIp(d.ip) ? "IP" : "WAN IP" }), ipText(d.ip)))))),
   ];
 };
 

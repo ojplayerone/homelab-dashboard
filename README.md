@@ -80,7 +80,7 @@ Open `https://<DASH_HOST>:8443`. Until you trust the local CA, the browser will 
 | **PBS** | Configuration → Access Control: user `dashboard@pbs`, API token `dash`. Permissions on `/datastore` for user + token: **DatastoreAudit** | read-only |
 | **Portainer CE** | Users: create a **standard user** `dashboard` and give it access to the environment. Log in as it → My account → Access tokens | ⚠️ CE has no read-only role; the token can do what that user can. Keep it out of the admin team |
 | **Home Assistant** | Settings → People → Users: add non-admin `dashboard` user (local only). Log in as it → Profile → Security → Long-lived access token | non-admin |
-| **UniFi Network + Protect** | Settings → Control Plane → Integrations → Create API key. One key covers both. | read-only by design |
+| **UniFi Network + Protect** | Settings → Integrations → Create New API Key. One key covers both. | ⚠️ UniFi keys carry the rights of the admin who made them; the dashboard only reads. Keep the key in `.env` only and revoke it there if needed |
 | **GitHub** | Settings → Developer settings → Fine-grained tokens. Only select your repos. Repository permissions, all **Read-only**: Metadata, Contents, Actions, Pull requests, Dependabot alerts | read-only |
 | **Pulse** | Settings → Security → API token | read |
 

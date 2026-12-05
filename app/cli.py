@@ -48,8 +48,12 @@ def main() -> None:
         hash_password()
     elif cmd == "totp-setup":
         totp_setup()
+    elif cmd == "inspect":
+        from .inspect import run
+
+        run(sys.argv[2] if len(sys.argv) > 2 else "")
     else:
-        sys.exit("usage: python -m app.cli [hash-password | totp-setup]")
+        sys.exit("usage: python -m app.cli [hash-password | totp-setup | inspect unifi|protect]")
 
 
 if __name__ == "__main__":
