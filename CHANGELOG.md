@@ -3,7 +3,19 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [Unreleased] - planned 1.1.0 (released after testing on a real lab)
+
+### Added
+- **UniFi → Protect** page: cameras, sensors, lights and chimes with state, recording mode, contact and battery (UniFi Protect Integration API, same API key as Network).
+- **UniFi → Drive** page: NAS status plus NFS/SMB share and PBS datastore usage (UniFi Drive has no public API yet).
+- **VMs** page: all VMs and LXC containers with a VM/LXC filter, resources assigned and the age of each guest's last PBS backup.
+- **GitHub** page: CI status, latest release, open pull requests and Dependabot alerts per repository (read-only fine-grained token, refreshed every 5 minutes).
+- Overview tiles for cameras and GitHub CI; new alerts for offline Protect devices, low batteries, failing CI and open Dependabot alerts.
+
+### Changed
+- Sidebar reorganised into Dashboard, Infrastructure (UniFi with Network / Protect / Drive, Proxmox, VMs, Containers, Backups), Repo, Automation and Shortcuts. The UniFi section folds open and closed and remembers its state.
+- "Home" renamed to "Home Assistant". The guest table moved from the Proxmox page to the new VMs page.
+- Python dependencies and GitHub Actions updated (Dependabot).
 
 ## [1.0.0] - 2026-12-05
 

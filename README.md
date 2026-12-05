@@ -5,12 +5,12 @@
 ![Python 3.13](https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white)
 ![Docker](https://img.shields.io/badge/docker-compose-2496ED?logo=docker&logoColor=white)
 
-One self-hosted page for the whole lab: **Proxmox VE, Proxmox Backup Server, Portainer, UniFi, Home Assistant and Pulse**, plus service up/down checks and your own Markdown notes. Light and dark theme, login with optional 2FA, HTTPS only.
+One self-hosted page for the whole lab: **Proxmox VE, Proxmox Backup Server, Portainer, UniFi Network & Protect, Home Assistant, GitHub and Pulse**, plus service up/down checks and your own Markdown notes. Light and dark theme, login with optional 2FA, HTTPS only.
 
 | | |
 |---|---|
-| ![Proxmox](docs/screenshots/compute-light.png) | ![Containers](docs/screenshots/containers-dark.png) |
-| ![Network](docs/screenshots/network-dark.png) | ![Home](docs/screenshots/home-dark.png) |
+| ![VMs](docs/screenshots/vms-light.png) | ![Protect](docs/screenshots/protect-dark.png) |
+| ![GitHub](docs/screenshots/github-light.png) | ![Containers](docs/screenshots/containers-dark.png) |
 
 _Screenshots use the built-in demo data (`DASH_DEMO=true`)._
 
@@ -80,7 +80,8 @@ Open `https://<DASH_HOST>:8443`. Until you trust the local CA, the browser will 
 | **PBS** | Configuration → Access Control: user `dashboard@pbs`, API token `dash`. Permissions on `/datastore` for user + token: **DatastoreAudit** | read-only |
 | **Portainer CE** | Users: create a **standard user** `dashboard` and give it access to the environment. Log in as it → My account → Access tokens | ⚠️ CE has no read-only role; the token can do what that user can. Keep it out of the admin team |
 | **Home Assistant** | Settings → People → Users: add non-admin `dashboard` user (local only). Log in as it → Profile → Security → Long-lived access token | non-admin |
-| **UniFi Network** | Settings → Control Plane → Integrations → Create API key | read-only by design |
+| **UniFi Network + Protect** | Settings → Control Plane → Integrations → Create API key. One key covers both. | read-only by design |
+| **GitHub** | Settings → Developer settings → Fine-grained tokens. Only select your repos. Repository permissions, all **Read-only**: Metadata, Contents, Actions, Pull requests, Dependabot alerts | read-only |
 | **Pulse** | Settings → Security → API token | read |
 
 The token formats go in `.env`:
@@ -100,6 +101,25 @@ Import `caddy-root.crt` into:
 - **Android:** Settings → Security → Install certificate
 
 Then delete the local copy. The CA lives in the `caddy_data` volume: back it up, or every device has to trust a new one.
+
+## Pages
+
+| Menu | Shows | Source |
+|---|---|---|
+| Overview | Health summary, node gauges, services, alerts | all |
+| UniFi → Network | Devices, clients | UniFi Network API |
+| UniFi → Protect | Cameras, sensors, lights, chimes, batteries | UniFi Protect API |
+| UniFi → Drive | NAS status + share and datastore usage | UniFi Network, Proxmox, PBS (Drive has no public API yet) |
+| Proxmox | Cluster, nodes, storage, replication | Proxmox VE |
+| VMs | VMs and LXC containers with last backup | Proxmox VE + PBS |
+| Containers | Docker containers per host | Portainer |
+| Backups | Datastores, backup age per guest | PBS |
+| GitHub | CI, releases, PRs, Dependabot alerts | GitHub API |
+| Home Assistant | Alarm, people, doors/windows/motion | Home Assistant |
+| Services | Your links with up/down checks | HTTP checks |
+| Notes | Your Markdown docs | `notes/` folder |
+
+The name top-left is `site_name` in `config/config.yaml`.
 
 ## Notes
 

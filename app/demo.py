@@ -127,6 +127,40 @@ def unifi() -> dict:
     }
 
 
+def protect() -> dict:
+    rows = [
+        ("Camera", "Front Door", "G4 Doorbell Pro", "online", None, None, "always"),
+        ("Camera", "Driveway", "G6 Instant", "online", None, None, "detections"),
+        ("Light", "Garden Floodlight", "UP Floodlight", "online", None, None, None),
+        ("Chime", "Hall Chime", "Wi-Fi Chime", "online", None, None, None),
+        ("Sensor", "Front Door Sensor", "UP Sense", "online", 88, False, None),
+        ("Sensor", "Back Door Sensor", "UP Sense", "online", 74, False, None),
+        ("Sensor", "Kitchen Window", "UP Sense", "online", 17, True, None),
+    ]
+    return {"version": "6.2.88", "errors": [],
+            "devices": [{"kind": k, "name": n, "model": m, "state": s, "battery": b, "open": o, "recording": r}
+                        for k, n, m, s, b, o, r in rows]}
+
+
+def github() -> dict:
+    now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 3600 * 5))
+    return {"repos": [
+        {"name": "homelab-dashboard", "full_name": "example/homelab-dashboard",
+         "url": "https://github.com/example/homelab-dashboard",
+         "description": "Self-hosted homelab dashboard", "private": False, "language": "Python", "stars": 12,
+         "pushed_at": now, "release": {"tag": "v1.1.0", "url": "https://github.com/example/homelab-dashboard",
+                                       "published": now},
+         "ci": {"status": "completed", "conclusion": "success", "url": "https://github.com/example/homelab-dashboard",
+                "name": "CI", "when": now}, "open_prs": 1, "dependabot_alerts": 0},
+        {"name": "proxmox-rolling-update", "full_name": "example/proxmox-rolling-update",
+         "url": "https://github.com/example/proxmox-rolling-update",
+         "description": "Update a Proxmox cluster one node at a time", "private": True, "language": "Shell",
+         "stars": 0, "pushed_at": now, "release": None,
+         "ci": {"status": "completed", "conclusion": "success", "url": "https://github.com/example",
+                "name": "CI", "when": now}, "open_prs": 0, "dependabot_alerts": 0},
+    ]}
+
+
 def pulse() -> dict:
     return {"status": "ok", "version": "6.8.0", "alert_error": None,
             "alerts": [{"level": "warning", "resource": "nas-backups", "message": "Storage usage above 80% forecast in 30 days"}]}
@@ -150,4 +184,4 @@ def services() -> dict:
 
 
 SOURCES = {"proxmox": proxmox, "pbs": pbs, "portainer": portainer, "homeassistant": homeassistant,
-           "unifi": unifi, "pulse": pulse, "services": services}
+           "unifi": unifi, "protect": protect, "github": github, "pulse": pulse, "services": services}

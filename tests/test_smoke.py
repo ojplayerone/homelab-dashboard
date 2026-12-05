@@ -77,7 +77,7 @@ def test_demo_data_after_login(client):
     login(client)
     d = client.get("/api/data").json()
     assert d["demo"] is True
-    for src in ("proxmox", "pbs", "portainer", "homeassistant", "unifi", "pulse", "services"):
+    for src in ("proxmox", "pbs", "portainer", "homeassistant", "unifi", "protect", "github", "pulse", "services"):
         assert d["sources"][src]["ok"], src
     assert isinstance(d["alerts"], list)
 

@@ -57,18 +57,24 @@ const pill = (text, cls) => h("span", { class: `pill ${cls ?? stateClass(text)}`
 /* ============================================================ state */
 const VIEWS = [
   { id: "overview", label: "Overview", icon: "overview", group: "Dashboard" },
+  { id: "network", label: "Network", icon: "network", group: "Infrastructure", parent: "unifi", src: ["unifi"] },
+  { id: "protect", label: "Protect", icon: "camera", group: "Infrastructure", parent: "unifi", src: ["protect"] },
+  { id: "drive", label: "Drive", icon: "hdd", group: "Infrastructure", parent: "unifi", src: [] },
   { id: "compute", label: "Proxmox", icon: "server", group: "Infrastructure", src: ["proxmox"] },
-  { id: "backups", label: "Backups", icon: "archive", group: "Infrastructure", src: ["pbs"] },
+  { id: "vms", label: "VMs", icon: "monitor", group: "Infrastructure", src: [] },
   { id: "containers", label: "Containers", icon: "box", group: "Infrastructure", src: ["portainer", "docker"] },
-  { id: "network", label: "Network", icon: "network", group: "Infrastructure", src: ["unifi"] },
-  { id: "home", label: "Home", icon: "home", group: "Smart home", src: ["homeassistant"] },
+  { id: "backups", label: "Backups", icon: "archive", group: "Infrastructure", src: ["pbs"] },
+  { id: "github", label: "GitHub", icon: "branch", group: "Repo", src: ["github"] },
+  { id: "home", label: "Home Assistant", icon: "home", group: "Automation", src: ["homeassistant"] },
   { id: "services", label: "Services", icon: "globe", group: "Shortcuts", src: ["services"] },
   { id: "notes", label: "Notes", icon: "book", group: "Shortcuts" },
 ];
+const PARENTS = { unifi: { label: "UniFi", icon: "wifi" } };
 const state = {
   data: null, view: "overview", lastOk: 0, loading: false,
   q: { guests: "", containers: "", notes: "" }, showStopped: true,
-  history: {}, note: null, notes: null,
+  history: {}, note: null, notes: null, guestType: "all",
+  open: (() => { try { return JSON.parse(localStorage.getItem("hd-nav") || "{}"); } catch (e) { return {}; } })(),
 };
 
 /* ============================================================ chrome */
@@ -101,13 +107,34 @@ function renderNav() {
   const nav = $("nav");
   nav.replaceChildren();
   let group = null;
+  const shownParents = new Set();
+  const badge = (list) => {
+    if (!list.length) return null;
+    const crit = list.some((a) => a.level === "critical");
+    return h("span", { class: `count ${crit ? "" : "warn"}`, text: list.length });
+  };
+  const mineOf = (v) => (v.id === "overview" ? alerts : alerts.filter((a) => (v.src || []).includes(a.source)));
   for (const v of VIEWS) {
     if (v.group !== group) { group = v.group; nav.append(h("div", { class: "nav-label", text: group })); }
-    const mine = v.id === "overview" ? alerts : alerts.filter((a) => (v.src || []).includes(a.source));
-    const crit = mine.some((a) => a.level === "critical");
-    nav.append(h("a", { href: `#${v.id}`, class: state.view === v.id ? "active" : "" },
-      icon(v.icon), h("span", { text: v.label }),
-      mine.length ? h("span", { class: `count ${crit ? "" : "warn"}`, text: mine.length }) : null));
+    if (v.parent && !shownParents.has(v.parent)) {
+      shownParents.add(v.parent);
+      const p = PARENTS[v.parent];
+      const kids = VIEWS.filter((x) => x.parent === v.parent);
+      const isOpen = state.open[v.parent] !== false || kids.some((k) => k.id === state.view);
+      const childActive = kids.some((k) => k.id === state.view);
+      nav.append(h("button", {
+        class: `nav-parent ${isOpen ? "open" : ""} ${childActive ? "has-active" : ""}`, type: "button",
+        "aria-expanded": isOpen ? "true" : "false",
+        onclick: () => {
+          state.open[v.parent] = !isOpen;
+          try { localStorage.setItem("hd-nav", JSON.stringify(state.open)); } catch (e) { /* ignore */ }
+          renderNav();
+        },
+      }, icon(p.icon), h("span", { text: p.label }), isOpen ? null : badge(kids.flatMap(mineOf)), icon("chevron", "chev")));
+    }
+    if (v.parent && !(state.open[v.parent] !== false || VIEWS.some((k) => k.parent === v.parent && k.id === state.view))) continue;
+    nav.append(h("a", { href: `#${v.id}`, class: `${state.view === v.id ? "active" : ""} ${v.parent ? "sub" : ""}` },
+      icon(v.icon), h("span", { text: v.label }), badge(mineOf(v))));
   }
 }
 
@@ -284,6 +311,13 @@ VIEW_FN.overview = () => {
     tiles.push(kpi({ ico: "layers", tone: "teal", label: "Guests", value: `${run}`, unit: `/ ${px.guests.length}`,
       foot: `${px.ha.filter((x) => x.state === "started").length} HA started`, go: "compute" }));
   }
+  const pr = src("protect");
+  if (pr) {
+    const cams = pr.devices.filter((x) => x.kind === "Camera");
+    const on = cams.filter((x) => x.state === "online").length;
+    tiles.push(kpi({ ico: "camera", tone: on === cams.length ? "teal" : "crit", label: "Cameras", value: `${on}`, unit: `/ ${cams.length}`,
+      foot: `${pr.devices.filter((x) => x.kind === "Sensor" && x.open).length} sensors open`, go: "protect" }));
+  }
   if (pt) {
     const all = pt.instances.flatMap((i) => i.hosts.flatMap((x) => x.containers));
     tiles.push(kpi({ ico: "box", label: "Containers", value: `${all.filter((c) => c.state === "running").length}`, unit: `/ ${all.length}`,
@@ -301,6 +335,13 @@ VIEW_FN.overview = () => {
     tiles.push(kpi({ ico: "archive", tone: age !== null && age > 26 ? "warn" : "ok", label: "Backups",
       value: age === null ? "–" : `${Math.round(age)}`, unit: age === null ? "" : "h oldest",
       foot: ds ? `${pb.backups.length} guests · ${ds.store} ${pct(frac(ds.used, ds.total))} used` : "", go: "backups" }));
+  }
+  const gh = src("github");
+  if (gh) {
+    const withCi = gh.repos.filter((r) => r.ci);
+    const ok = withCi.filter((r) => r.ci.conclusion === "success").length;
+    tiles.push(kpi({ ico: "branch", tone: ok === withCi.length ? "ok" : "warn", label: "GitHub CI", value: `${ok}`, unit: `/ ${withCi.length}`,
+      foot: `${gh.repos.reduce((s, r) => s + (r.open_prs || 0), 0)} open PRs`, go: "github" }));
   }
   if (ha) {
     const alarm = ha.entities.find((e) => e.entity_id.startsWith("alarm_control_panel."));
@@ -337,8 +378,6 @@ VIEW_FN.compute = () => {
   const px = src("proxmox");
   const b = banner("proxmox", "Proxmox");
   if (!px) return [b];
-  const q = state.q.guests.toLowerCase();
-  const guests = px.guests.filter((g) => !q || `${g.vmid} ${g.name} ${g.node} ${g.status} ${g.type}`.toLowerCase().includes(q));
   const cpuUsed = px.nodes.reduce((s, n) => s + n.cpu * n.maxcpu, 0), cpuMax = px.nodes.reduce((s, n) => s + n.maxcpu, 0);
   const memUsed = px.nodes.reduce((s, n) => s + n.mem, 0), memMax = px.nodes.reduce((s, n) => s + n.maxmem, 0);
   const replFail = px.replication.filter((r) => r.fail_count).length;
@@ -352,16 +391,9 @@ VIEW_FN.compute = () => {
       kpi({ ico: "shieldcheck", tone: px.cluster.quorate ? "ok" : "crit", label: "Cluster", value: px.cluster.quorate ? "Quorate" : "No quorum", foot: `${px.cluster.name || ""} · config v${px.cluster.version ?? "?"}` }),
       kpi({ ico: "cpu", label: "Cluster CPU", value: pct(frac(cpuUsed, cpuMax)), foot: `${cpuMax} threads total` }),
       kpi({ ico: "layers", tone: "teal", label: "Cluster memory", value: pct(frac(memUsed, memMax)), foot: `${bytes(memUsed)} of ${bytes(memMax)}` }),
-      kpi({ ico: "replicate", tone: replFail ? "warn" : "ok", label: "Replication", value: `${px.replication.length - replFail}`, unit: `/ ${px.replication.length} OK`, foot: "jobs across all nodes" })),
+      kpi({ ico: "replicate", tone: replFail ? "warn" : "ok", label: "Replication", value: `${px.replication.length - replFail}`, unit: `/ ${px.replication.length} OK`, foot: "jobs across all nodes" }),
+      kpi({ ico: "monitor", tone: "teal", label: "Guests", value: `${px.guests.filter((g) => g.status === "running").length}`, unit: `/ ${px.guests.length}`, foot: "running · see VMs", go: "vms" })),
     section("Nodes", null, h("div", { class: "grid g-3" }, px.nodes.map((n) => nodeCard(n, px.guests)))),
-    section("Guests", `${px.guests.filter((g) => g.status === "running").length} of ${px.guests.length} running`,
-      h("div", { class: "toolbar" }, searchBox("guests", "Filter guests…")),
-      h("div", { class: "card flush mt" }, table(["ID", "Name", "Node", "Status", "HA", "CPU", "Memory", "Uptime"], guests.map((g) => [
-        h("td", { class: "num mono", text: g.vmid }),
-        h("div", { class: "cell-name" }, h("span", { class: `type-badge ${g.type === "CT" ? "ct" : ""}`, text: g.type }), g.name),
-        g.node, pill(g.status), g.hastate ? pill(g.hastate) : h("span", { class: "muted", text: "–" }),
-        meter(g.cpu), meter(frac(g.mem, g.maxmem), bytes(g.mem)), h("td", { class: "num", text: dur(g.uptime) }),
-      ]), "No guests match the filter"))),
     section("Storage", null, h("div", { class: "grid g-3" }, Object.entries(byStore).map(([name, list]) =>
       h("div", { class: "card" },
         h("div", { class: "card-title" }, icon("disk"), name, h("span", { class: "sub", text: list[0].shared ? "shared" : list[0].plugin || "" })),
@@ -436,6 +468,150 @@ VIEW_FN.containers = () => {
         ]), "No containers match")),
         h("div", { class: "tiny muted mt" }, h("a", { href: inst.url, target: "_blank", rel: "noopener noreferrer" }, "Open Portainer ", icon("external"))));
     }),
+  ];
+};
+
+
+VIEW_FN.vms = () => {
+  const px = src("proxmox");
+  const b = banner("proxmox", "Proxmox");
+  if (!px) return [b];
+  const q = state.q.guests.toLowerCase();
+  const lastBackup = {};
+  for (const x of src("pbs")?.backups || []) lastBackup[String(x.id)] = x.last;
+  const list = px.guests.filter((g) => (state.guestType === "all" || g.type === state.guestType)
+    && (!q || `${g.vmid} ${g.name} ${g.node} ${g.status} ${g.type}`.toLowerCase().includes(q)));
+  const vms = px.guests.filter((g) => g.type === "VM"), cts = px.guests.filter((g) => g.type === "CT");
+  const run = (l) => l.filter((g) => g.status === "running").length;
+  const vcpu = px.guests.reduce((s, g) => s + (g.maxcpu || 0), 0);
+  const ram = px.guests.reduce((s, g) => s + (g.maxmem || 0), 0);
+  const seg = h("div", { class: "seg" }, [["all", "All"], ["VM", "VMs"], ["CT", "Containers (LXC)"]].map(([k, label]) =>
+    h("button", { class: state.guestType === k ? "on" : "", type: "button", onclick: () => { state.guestType = k; render(); } }, label)));
+  return [
+    b,
+    h("div", { class: "grid g-kpi" },
+      kpi({ ico: "monitor", label: "Virtual machines", value: `${run(vms)}`, unit: `/ ${vms.length}`, foot: "running" }),
+      kpi({ ico: "box", tone: "teal", label: "LXC containers", value: `${run(cts)}`, unit: `/ ${cts.length}`, foot: "running" }),
+      kpi({ ico: "cpu", label: "vCPUs assigned", value: `${vcpu}`, foot: `${px.nodes.reduce((s, n) => s + n.maxcpu, 0)} threads in the cluster` }),
+      kpi({ ico: "layers", tone: "teal", label: "RAM assigned", value: bytes(ram), foot: `${bytes(px.nodes.reduce((s, n) => s + n.maxmem, 0))} in the cluster` })),
+    section("Guests", `${run(px.guests)} of ${px.guests.length} running`,
+      h("div", { class: "toolbar" }, searchBox("guests", "Filter by ID, name or node…"), seg),
+      h("div", { class: "card flush mt" }, table(["ID", "Name", "Node", "Status", "HA", "CPU", "Memory", "Uptime", "Last backup"], list.map((g) => {
+        const lb = lastBackup[String(g.vmid)];
+        const old = lb && Date.now() / 1000 - lb > 26 * 3600;
+        return [
+          h("td", { class: "num mono", text: g.vmid }),
+          h("div", { class: "cell-name" }, h("span", { class: `type-badge ${g.type === "CT" ? "ct" : ""}`, text: g.type }), g.name),
+          g.node, pill(g.status), g.hastate ? pill(g.hastate) : h("span", { class: "muted", text: "–" }),
+          meter(g.cpu), meter(frac(g.mem, g.maxmem), bytes(g.mem)), h("td", { class: "num", text: dur(g.uptime) }),
+          lb ? h("span", { class: old ? "pill warn plain" : "muted" , text: ago(lb) }) : h("span", { class: "muted", text: "–" }),
+        ];
+      }), "No guests match the filter"))),
+  ];
+};
+
+function batteryBar(pctVal) {
+  const cls = pctVal < 20 ? "crit" : pctVal < 40 ? "warn" : "";
+  return h("div", { class: "meter" },
+    h("div", { class: "meter-track" }, h("div", { class: `meter-fill ${cls}`, style: { width: `${pctVal}%` } })),
+    h("span", { class: "meter-val", text: `${pctVal}%` }));
+}
+
+function protectIcon(kind) {
+  return { Camera: "camera", Sensor: "sensor", Light: "bulb", Chime: "bell", Viewer: "monitor" }[kind] || "shield";
+}
+
+VIEW_FN.protect = () => {
+  const pr = src("protect");
+  const b = banner("protect", "UniFi Protect");
+  if (!pr) return [b];
+  const cams = pr.devices.filter((d) => d.kind === "Camera");
+  const sensors = pr.devices.filter((d) => d.kind === "Sensor");
+  const lowBatt = pr.devices.filter((d) => typeof d.battery === "number" && d.battery < 20);
+  const open = sensors.filter((d) => d.open === true);
+  const kinds = [...new Set(pr.devices.map((d) => d.kind))];
+  return [
+    b,
+    pr.errors?.length ? h("div", { class: "banner info" }, icon("alert"), `Some device types could not be read: ${pr.errors.join("; ")}`) : null,
+    h("div", { class: "grid g-kpi" },
+      kpi({ ico: "camera", tone: cams.every((c) => c.state === "online") ? "ok" : "crit", label: "Cameras online", value: `${cams.filter((c) => c.state === "online").length}`, unit: `/ ${cams.length}`, foot: `Protect ${pr.version || ""}` }),
+      kpi({ ico: "sensor", tone: open.length ? "warn" : "ok", label: "Sensors", value: `${open.length}`, unit: "open", foot: `${sensors.length} sensors in total` }),
+      kpi({ ico: "battery", tone: lowBatt.length ? "warn" : "ok", label: "Low batteries", value: `${lowBatt.length}`, foot: "below 20%" }),
+      kpi({ ico: "shield", tone: "teal", label: "Devices", value: `${pr.devices.filter((d) => d.state === "online").length}`, unit: `/ ${pr.devices.length}`, foot: "online" })),
+    kinds.map((k) => section(`${k}s`, null, h("div", { class: "grid g-cards" }, pr.devices.filter((d) => d.kind === k).map((d) =>
+      h("div", { class: "card" },
+        h("div", { class: "dev" }, h("div", { class: "dev-ico" }, icon(protectIcon(d.kind))),
+          h("div", {}, h("div", { class: "dev-name", text: d.name }), h("div", { class: "dev-meta", text: d.model })),
+          h("span", { class: "grow" }), pill(d.state)),
+        d.open !== null && d.open !== undefined ? h("div", { class: "kv mt" }, h("span", { text: "Contact" }), h("b", { text: d.open ? "Open" : "Closed" })) : null,
+        d.recording ? h("div", { class: "kv mt" }, h("span", { text: "Recording" }), h("b", { text: d.recording })) : null,
+        typeof d.battery === "number" ? h("div", { class: "batt mt" }, icon("battery"), batteryBar(d.battery)) : null))))),
+  ];
+};
+
+VIEW_FN.drive = () => {
+  const uf = src("unifi"), px = src("proxmox"), pb = src("pbs");
+  const nas = (uf?.devices || []).filter((d) => /UNAS|UNVR|NAS|DRIVE/i.test(`${d.model} ${d.name}`));
+  const shares = (px?.storage || []).filter((s) => ["nfs", "cifs"].includes(s.plugin));
+  const uniqueShares = Object.values(Object.fromEntries(shares.map((s) => [s.storage, s])));
+  return [
+    h("div", { class: "banner info" }, icon("hdd"),
+      "UniFi Drive has no public API yet, so this page combines the NAS status from UniFi Network with the share usage that Proxmox and PBS report."),
+    !uf ? banner("unifi", "UniFi") : null,
+    nas.length ? section("NAS", null, h("div", { class: "grid g-cards" }, nas.map((d) => h("div", { class: "card" },
+      h("div", { class: "dev" }, h("div", { class: "dev-ico" }, icon("hdd")),
+        h("div", {}, h("div", { class: "dev-name", text: d.name }), h("div", { class: "dev-meta", text: d.model })),
+        h("span", { class: "grow" }), pill(d.state === "ONLINE" ? "online" : (d.state || "unknown").toLowerCase())),
+      h("div", { class: "kv mt" }, h("span", { text: "IP" }), h("b", { class: "mono", text: d.ip || "–" })))))) : null,
+    section("Shares used by Proxmox", uniqueShares.length ? `${uniqueShares.length}` : "none",
+      uniqueShares.length ? h("div", { class: "grid g-3" }, uniqueShares.map((s) => h("div", { class: "card" },
+        h("div", { class: "card-title" }, icon("disk"), s.storage, h("span", { class: "sub", text: s.plugin.toUpperCase() })),
+        h("div", { class: "meter-label" }, h("span", { text: "used" }), h("b", { text: `${bytes(s.disk)} / ${bytes(s.maxdisk)}` })),
+        meter(frac(s.disk, s.maxdisk), undefined, 0.75, 0.85))))
+        : h("div", { class: "card" }, h("div", { class: "empty" }, h("span", { text: px ? "No NFS/SMB storage in Proxmox." : "Connect Proxmox to see share usage." })))),
+    pb ? section("Backup datastores (PBS)", null, h("div", { class: "grid g-3" }, pb.datastores.map((d) => h("div", { class: "card" },
+      h("div", { class: "card-title" }, icon("archive"), d.store, h("span", { class: "sub", text: "datastore" })),
+      h("div", { class: "meter-label" }, h("span", { text: "used" }), h("b", { text: `${bytes(d.used)} / ${bytes(d.total)}` })),
+      meter(frac(d.used, d.total), undefined, 0.75, 0.85))))) : null,
+  ];
+};
+
+function ciPill(ci) {
+  if (!ci) return pill("no runs", "off");
+  if (ci.status !== "completed") return pill("running", "warn");
+  return ci.conclusion === "success" ? pill("passing", "ok") : pill(ci.conclusion || "unknown", "crit");
+}
+
+VIEW_FN.github = () => {
+  const gh = src("github");
+  const b = banner("github", "GitHub");
+  if (!gh) return [b];
+  const repos = gh.repos;
+  const passing = repos.filter((r) => r.ci?.conclusion === "success").length;
+  const alerts = repos.reduce((s, r) => s + (r.dependabot_alerts || 0), 0);
+  const prs = repos.reduce((s, r) => s + (r.open_prs || 0), 0);
+  const ext = (href, ...kids) => h("a", { href, target: "_blank", rel: "noopener noreferrer" }, ...kids);
+  return [
+    b,
+    h("div", { class: "grid g-kpi" },
+      kpi({ ico: "branch", label: "Repositories", value: `${repos.length}`, foot: `${repos.filter((r) => r.private).length} private` }),
+      kpi({ ico: "shieldcheck", tone: passing === repos.filter((r) => r.ci).length ? "ok" : "warn", label: "CI passing", value: `${passing}`, unit: `/ ${repos.filter((r) => r.ci).length}`, foot: "default branch" }),
+      kpi({ ico: "pr", tone: "teal", label: "Open pull requests", value: `${prs}`, foot: "across all repos" }),
+      kpi({ ico: "alert", tone: alerts ? "warn" : "ok", label: "Dependabot alerts", value: `${alerts}`, foot: "open vulnerabilities" })),
+    section("Repositories", null, h("div", { class: "grid g-3" }, repos.map((r) => h("div", { class: "card" },
+      h("div", { class: "repo-head" }, icon("branch"), ext(r.url, h("span", { class: "repo-name", text: r.name })),
+        h("span", { class: "grow" }), r.error ? pill("error", "crit") : pill(r.private ? "private" : "public", r.private ? "off" : "ok")),
+      h("div", { class: "repo-desc", text: r.error || r.description || "" }),
+      r.error ? null : h("div", { class: "repo-stats" },
+        h("div", { class: "repo-stat" }, h("div", { class: "l", text: "CI" }), h("div", { class: "v" }, r.ci?.url ? ext(r.ci.url, ciPill(r.ci)) : ciPill(r.ci))),
+        h("div", { class: "repo-stat" }, h("div", { class: "l", text: "Latest release" }), h("div", { class: "v" },
+          r.release ? ext(r.release.url, icon("tag"), r.release.tag) : h("span", { class: "muted", text: "none" }))),
+        h("div", { class: "repo-stat" }, h("div", { class: "l", text: "Open PRs" }), h("div", { class: "v", text: r.open_prs ?? "–" })),
+        h("div", { class: "repo-stat" }, h("div", { class: "l", text: "Dependabot alerts" }), h("div", { class: "v" },
+          r.dependabot_alerts === null || r.dependabot_alerts === undefined ? h("span", { class: "muted", text: "no access" })
+            : r.dependabot_alerts ? pill(`${r.dependabot_alerts} open`, "warn") : pill("none", "ok")))),
+      r.error ? null : h("div", { class: "kv mt" }, h("span", { text: [r.language, r.stars ? `★ ${r.stars}` : null].filter(Boolean).join(" · ") || " " }),
+        h("b", { text: r.pushed_at ? `pushed ${ago(Date.parse(r.pushed_at) / 1000)}` : "" })))))),
   ];
 };
 

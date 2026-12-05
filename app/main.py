@@ -16,14 +16,14 @@ from pydantic import BaseModel
 
 from . import auth, demo
 from .config import load_lab_config, settings
-from .connectors import homeassistant, pbs, portainer, proxmox, pulse, services, unifi
+from .connectors import github, homeassistant, pbs, portainer, protect, proxmox, pulse, services, unifi
 from .connectors.base import ConnectorError
 
 log = logging.getLogger("homelab-dashboard")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
 STATIC = Path(__file__).parent / "static"
-VERSION = "1.0.0"
+VERSION = "1.1.0-dev"
 
 problems = settings.validate()
 if problems:
@@ -127,6 +127,13 @@ def _sources() -> dict[str, SourceFn]:
         s["homeassistant"] = lambda: homeassistant.fetch(lab["homeassistant"])
     if lab.get("unifi"):
         s["unifi"] = lambda: unifi.fetch(lab["unifi"])
+    if "protect" in lab and lab["protect"] is not False:
+        # Protect uses the UniFi console + API key unless its own url/api_key are given.
+        own = lab["protect"] if isinstance(lab["protect"], dict) else {}
+        pcfg = {**(lab.get("unifi") or {}), **own}
+        s["protect"] = lambda: protect.fetch(pcfg)
+    if lab.get("github"):
+        s["github"] = lambda: github.fetch(lab["github"])
     if lab.get("pulse"):
         s["pulse"] = lambda: pulse.fetch(lab["pulse"])
     if lab.get("services"):
@@ -138,6 +145,8 @@ SOURCES: dict[str, SourceFn] = (
     {k: (lambda f=f: asyncio.to_thread(f)) for k, f in demo.SOURCES.items()} if settings.demo else _sources()
 )
 _cache: dict[str, dict[str, Any]] = {}
+# Some sources change slowly or have rate limits, so they refresh less often.
+TTL = {"github": max(60, int((lab.get("github") or {}).get("refresh_seconds", 300)))}
 _lock = asyncio.Lock()
 
 
@@ -161,7 +170,7 @@ async def _refresh(force: bool = False) -> None:
     async with _lock:
         now = time.time()
         stale = {n: f for n, f in SOURCES.items()
-                 if force or now - _cache.get(n, {}).get("checked", 0) > REFRESH - 2}
+                 if force or now - _cache.get(n, {}).get("checked", 0) > TTL.get(n, REFRESH) - 2}
         if not stale:
             return
         results = await asyncio.gather(*(_run(n, f) for n, f in stale.items()))
@@ -222,6 +231,20 @@ def _alerts() -> list[dict]:
     for s in ((_cache.get("services") or {}).get("data") or {}).get("services", []):
         if s.get("state") == "down":
             add("critical", "services", f"{s['name']} is down")
+    for d in ((_cache.get("protect") or {}).get("data") or {}).get("devices", []):
+        if d.get("state") != "online":
+            add("warning", "protect", f"{d['kind']} {d['name']} is {d['state']}")
+        elif isinstance(d.get("battery"), (int, float)) and d["battery"] < 20:
+            add("warning", "protect", f"{d['kind']} {d['name']} battery at {d['battery']}%")
+    for r in ((_cache.get("github") or {}).get("data") or {}).get("repos", []):
+        if r.get("error"):
+            add("warning", "github", f"{r['full_name']}: {r['error']}")
+            continue
+        ci = r.get("ci") or {}
+        if ci.get("conclusion") == "failure":
+            add("warning", "github", f"{r['name']}: CI failing on the default branch")
+        if r.get("dependabot_alerts"):
+            add("warning", "github", f"{r['name']}: {r['dependabot_alerts']} open Dependabot alert(s)")
     pu = (_cache.get("pulse") or {}).get("data") or {}
     for a in pu.get("alerts", []):
         level = "critical" if a["level"] == "critical" else "warning"
