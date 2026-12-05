@@ -1,0 +1,21 @@
+{
+	admin off
+	# Lets browsers that connect by IP (no SNI) still get the right certificate.
+	default_sni {$DASH_HOST}
+}
+
+https://{$DASH_HOST}:8443 {
+	# Certificate from Caddy's own local CA. Trust its root once on your devices (see README).
+	tls internal
+
+	# Only answer local / VPN addresses (space-separated CIDRs or "private_ranges").
+	@outside not remote_ip {$DASH_ALLOWED_NETS}
+	respond @outside 403
+
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+	reverse_proxy dashboard:8000
+}

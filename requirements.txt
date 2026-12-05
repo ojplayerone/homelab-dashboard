@@ -1,0 +1,8 @@
+fastapi==0.165.1
+uvicorn[standard]==0.54.0
+httpx==0.29.0
+argon2-cffi==25.1.0
+pyotp==2.12.4
+markdown-it-py==4.2.0
+PyYAML==6.0.3
+qrcode==8.2

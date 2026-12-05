@@ -1,0 +1,22 @@
+# Your lab's private data — never commit
+.env
+.env.*
+!.env.example
+config/*
+!config/config.example.yaml
+notes/*
+!notes/.gitkeep
+*.key
+*.pem
+*.crt
+*.p12
+*.pfx
+
+# Python / editors / OS
+__pycache__/
+*.pyc
+.venv/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

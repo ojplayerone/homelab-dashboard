@@ -1,0 +1,141 @@
+# Homelab Dashboard
+
+One self-hosted page for the whole lab: **Proxmox VE, Proxmox Backup Server, Portainer, UniFi, Home Assistant and Pulse**, plus service up/down checks and your own Markdown notes. Light and dark theme, login with optional 2FA, HTTPS only.
+
+| | |
+|---|---|
+| ![Proxmox](docs/screenshots/compute-light.png) | ![Containers](docs/screenshots/containers-dark.png) |
+| ![Network](docs/screenshots/network-dark.png) | ![Home](docs/screenshots/home-dark.png) |
+
+_Screenshots use the built-in demo data (`DASH_DEMO=true`)._
+
+## How it keeps secrets out of git
+
+| What | Where it lives | In git? |
+|---|---|---|
+| App code, Dockerfile, compose, Caddyfile, examples | this repo | ✅ |
+| Login hash, TOTP secret, all API tokens | `.env` on the server (`chmod 600`) | ❌ git-ignored |
+| Your IPs, URLs, entity names | `config/config.yaml` on the server | ❌ git-ignored |
+| Your inventory, runbooks, findings | `notes/*.md` on the server | ❌ git-ignored |
+| HTTPS certificates and local CA | Docker volume `caddy_data` | ❌ |
+
+`config.yaml` refers to secrets as `${NAME}`; the values are read from `.env` when the app starts. The repo contains nothing about any real network.
+
+## Security model
+
+- **HTTPS only.** Caddy terminates TLS with its own local CA (`tls internal`) on port **8443**. There is no plain-HTTP port. HSTS is on.
+- **App not exposed.** The app container has no published port; only Caddy reaches it on a private Docker network.
+- **Network allow-list.** Caddy answers only `DASH_ALLOWED_NETS` (default: private ranges, so LAN + VPN). Don't port-forward or tunnel it.
+- **Login.**
+  - One owner account. The password is stored only as an **argon2** hash, with optional **TOTP** 2FA.
+  - Sessions are server-side, in **HttpOnly + Secure + SameSite=Strict** cookies, and expire after 12 h. A restart logs everyone out.
+  - **5 failed logins** from one IP lock that IP out for 15 minutes.
+- **Hardened page.**
+  - Strict **Content-Security-Policy**: no inline scripts, no CDNs, no external fonts.
+  - Every POST needs a custom header, which blocks cross-site requests.
+  - Page and API responses are marked `no-store`.
+- **Least privilege.**
+  - Read-only API tokens everywhere (see below). The dashboard never changes anything.
+  - Containers run read-only, drop all capabilities except the one Caddy's binary needs, use `no-new-privileges`, and the app runs as a non-root user.
+- **Error messages are scrubbed.** Connector errors show only the HTTP status or error type, never headers or tokens.
+
+## Install (on a Docker host, e.g. an Ubuntu VM)
+
+```bash
+# 1. Get the code
+sudo mkdir -p /opt/homelab-dashboard && sudo chown $USER: /opt/homelab-dashboard
+git clone https://github.com/<YOU>/homelab-dashboard.git /opt/homelab-dashboard
+cd /opt/homelab-dashboard
+
+# 2. Create your private files
+cp .env.example .env && chmod 600 .env
+cp config/config.example.yaml config/config.yaml
+mkdir -p notes
+
+# 3. Build, then create the password hash (and optionally 2FA)
+docker compose build
+docker compose run --rm --no-deps dashboard python -m app.cli hash-password
+docker compose run --rm --no-deps dashboard python -m app.cli totp-setup     # optional
+#    -> paste the printed lines into .env, and set DASH_HOST and DASH_USERNAME
+
+# 4. Fill in config/config.yaml and the tokens in .env (next section), then start
+docker compose up -d
+docker compose logs -f dashboard
+```
+
+Open `https://<DASH_HOST>:8443`. Until you trust the local CA, the browser will warn about the certificate (see below).
+
+**Try it first:** set `DASH_DEMO=true` in `.env` to run with sample data and no tokens.
+
+## Read-only credentials for each source
+
+| Source | Create | Permission |
+|---|---|---|
+| **Proxmox VE** | Datacenter → Permissions → Users: `dashboard@pve` (no password needed). API Tokens: token `dash` **with Privilege Separation**. Permissions: add both the user and the token, path `/`, role **PVEAuditor** | read-only |
+| **PBS** | Configuration → Access Control: user `dashboard@pbs`, API token `dash`. Permissions on `/datastore` for user + token: **DatastoreAudit** | read-only |
+| **Portainer CE** | Users: create a **standard user** `dashboard` and give it access to the environment. Log in as it → My account → Access tokens | ⚠️ CE has no read-only role; the token can do what that user can. Keep it out of the admin team |
+| **Home Assistant** | Settings → People → Users: add non-admin `dashboard` user (local only). Log in as it → Profile → Security → Long-lived access token | non-admin |
+| **UniFi Network** | Settings → Control Plane → Integrations → Create API key | read-only by design |
+| **Pulse** | Settings → Security → API token | read |
+
+The token formats go in `.env`:
+- Proxmox: `user@realm!tokenid=secret`
+- PBS: `user@realm!tokenid:secret`
+
+Store the originals in your password manager.
+
+## Trust the HTTPS certificate (once per device)
+
+```bash
+docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt ./caddy-root.crt
+```
+Import `caddy-root.crt` into:
+- **Windows:** "Trusted Root Certification Authorities" (`certmgr.msc`)
+- **macOS / iOS:** Keychain / Settings → Profile, then on iOS enable it under Settings → General → About → Certificate Trust Settings
+- **Android:** Settings → Security → Install certificate
+
+Then delete the local copy. The CA lives in the `caddy_data` volume: back it up, or every device has to trust a new one.
+
+## Notes
+
+Put Markdown files in `notes/` (subfolders allowed, up to 2 levels). They show under **Notes** with full-text search. Relative links between notes (`runbooks/updates.md`) work. Raw HTML in Markdown is not rendered.
+
+## Update
+
+```bash
+cd /opt/homelab-dashboard
+git pull
+docker compose up -d --build
+docker image prune -f
+```
+**Rollback:** `git log --oneline` → `git checkout <previous-commit>` → `docker compose up -d --build`.
+
+## Backup
+
+Back up `.env`, `config/`, `notes/` and the `caddy_data` volume:
+```bash
+docker run --rm -v homelab-dashboard_caddy_data:/d -v "$PWD":/b alpine tar czf /b/caddy_data.tgz -C /d .
+```
+The code itself is in git.
+
+## Configuration reference
+
+See [`config/config.example.yaml`](config/config.example.yaml) and [`.env.example`](.env.example). Leave out any section you don't use and that page shows "not connected". Alerts are worked out from:
+- unreachable sources
+- quorum, node and HA state
+- failing replication jobs and failed tasks in the last 24 h
+- storage above 85 %
+- backups older than `max_backup_age_hours`
+- restarting or unhealthy containers
+- offline UniFi devices
+- services that are down
+- Pulse alerts
+
+## Develop
+
+```bash
+pip install -r requirements.txt
+DASH_DEMO=true DASH_COOKIE_SECURE=false DASH_USERNAME=dev \
+DASH_PASSWORD_HASH="$(python -c 'from argon2 import PasswordHasher;print(PasswordHasher().hash("dev-password-123"))')" \
+DASH_CONFIG=config/config.example.yaml DASH_NOTES_DIR=notes uvicorn app.main:app --reload
+```

@@ -1,0 +1,54 @@
+import { icon } from "./icons.js";
+
+const $ = (id) => document.getElementById(id);
+
+function setThemeIcon() {
+  const dark = document.documentElement.getAttribute("data-theme") === "dark";
+  $("theme-btn").replaceChildren(icon(dark ? "sun" : "moon"));
+}
+
+$("brand-mark").append(icon("layers"));
+$("lock-note").append(icon("lock"), document.createTextNode(" Encrypted connection"));
+setThemeIcon();
+$("theme-btn").addEventListener("click", () => {
+  const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+  document.documentElement.setAttribute("data-theme", next);
+  try { localStorage.setItem("hd-theme", next); } catch (e) { /* ignore */ }
+  setThemeIcon();
+});
+
+if (location.protocol !== "https:" && !["localhost", "127.0.0.1"].includes(location.hostname)) {
+  $("lock-note").replaceChildren(icon("unlock"), document.createTextNode(" Not using HTTPS"));
+  $("lock-note").style.color = "var(--crit)";
+}
+
+fetch("/api/login-info").then((r) => r.json()).then((info) => {
+  if (info.otp) $("otp-field").classList.remove("hidden");
+  if (info.site) { $("site-name").textContent = info.site; document.title = `Sign in · ${info.site}`; }
+  if (info.demo) $("demo-note").textContent = "Demo data";
+}).catch(() => {});
+
+$("login-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const btn = $("submit");
+  btn.disabled = true;
+  $("error").textContent = "";
+  try {
+    const r = await fetch("/api/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Requested-With": "homelab-dashboard" },
+      body: JSON.stringify({ username: $("username").value, password: $("password").value, otp: $("otp").value }),
+      credentials: "same-origin",
+    });
+    if (r.ok) { location.replace("/"); return; }
+    const body = await r.json().catch(() => ({}));
+    $("error").textContent = body.detail || "Sign-in failed.";
+    $("password").value = "";
+    $("otp").value = "";
+    $("password").focus();
+  } catch (e) {
+    $("error").textContent = "Cannot reach the server.";
+  } finally {
+    btn.disabled = false;
+  }
+});

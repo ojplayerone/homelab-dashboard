@@ -1,0 +1,61 @@
+# Copy to config/config.yaml on the server (git-ignored).
+# Secrets are NOT written here: ${NAME} is replaced with the value of NAME from .env.
+# Remove any section you don't use; the dashboard hides it.
+
+site_name: Home Lab
+refresh_seconds: 30
+
+proxmox:
+  url: https://192.168.1.11:8006          # any node; consider listing the one that is up most
+  token: ${PROXMOX_TOKEN}
+  verify_tls: false                       # Proxmox uses a self-signed cert by default
+
+pbs:
+  url: https://192.168.1.60:8007
+  token: ${PBS_TOKEN}
+  verify_tls: false
+  max_backup_age_hours: 26                # warn when a guest's last backup is older
+
+portainer:                                # one entry per Portainer instance
+  - name: docker-host
+    url: https://192.168.1.50:9443
+    api_key: ${PORTAINER1_API_KEY}
+    verify_tls: false
+  - name: web-host
+    url: https://192.168.1.51:9443
+    api_key: ${PORTAINER2_API_KEY}
+    verify_tls: false
+
+homeassistant:
+  url: http://192.168.1.20:8123
+  token: ${HA_TOKEN}
+  # Leave empty to auto-show alarm panels, people and door/window/motion sensors.
+  entities: []
+  #  - alarm_control_panel.home_alarm
+  #  - person.alex
+  #  - binary_sensor.front_door
+  ignore_unavailable: []                  # entity_id prefixes to leave out of the "unavailable" count
+
+unifi:
+  url: https://192.168.1.1
+  api_key: ${UNIFI_API_KEY}
+  verify_tls: false
+  site: default                           # site name, internal reference or id
+
+pulse:
+  url: http://192.168.1.62:7655
+  token: ${PULSE_TOKEN}
+  # alerts_path: /api/alerts/active       # change if your Pulse version uses another path
+
+services:                                 # tiles on the Services page + up/down checks
+  - { name: Proxmox, url: "https://192.168.1.11:8006", group: Infrastructure, icon: server }
+  - { name: Backup Server, url: "https://192.168.1.60:8007", group: Infrastructure, icon: archive }
+  - { name: UniFi, url: "https://192.168.1.1", group: Infrastructure, icon: network }
+  - { name: Portainer, url: "https://192.168.1.50:9443", group: Infrastructure, icon: box }
+  - { name: Home Assistant, url: "http://192.168.1.20:8123", group: Home, icon: home }
+  - { name: Immich, url: "http://192.168.1.50:2283", group: Media, icon: image }
+  - { name: Jellyfin, url: "http://192.168.1.50:8096", group: Media, icon: play }
+  - { name: Pulse, url: "http://192.168.1.62:7655", group: Monitoring, icon: activity }
+  # check: false     -> show the tile without an up/down check
+  # check_url: ...   -> check a different URL than the one the tile opens
+  # icons: server archive box network home globe image play activity chart terminal shield disk wifi router book

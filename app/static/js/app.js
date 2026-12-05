@@ -1,0 +1,618 @@
+import { icon, hasIcon } from "./icons.js";
+
+/* ============================================================ helpers */
+const $ = (id) => document.getElementById(id);
+
+// h("div", {class: "x", text: "hi", onclick: fn, style: {width: "4px"}}, child, ...) — never uses innerHTML.
+function h(tag, attrs = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k === "text") el.textContent = v;
+    else if (k === "style") Object.assign(el.style, v);
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat(Infinity)) {
+    if (kid === null || kid === undefined || kid === false) continue;
+    el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+
+const pct = (x) => `${Math.round((x || 0) * 100)}%`;
+const frac = (a, b) => (b ? Math.min(1, a / b) : 0);
+const lvl = (f, warn = 0.75, crit = 0.9) => (f >= crit ? "crit" : f >= warn ? "warn" : "");
+
+function bytes(n) {
+  if (!n && n !== 0) return "–";
+  const u = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
+  let i = 0;
+  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return `${n >= 100 || i === 0 ? Math.round(n) : n.toFixed(1)} ${u[i]}`;
+}
+function dur(s) {
+  if (!s) return "–";
+  const d = Math.floor(s / 86400), hr = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+  return d ? `${d}d ${hr}h` : hr ? `${hr}h ${m}m` : `${m}m`;
+}
+function ago(ts) {
+  if (!ts) return "never";
+  const s = Math.max(0, Date.now() / 1000 - ts);
+  if (s < 60) return `${Math.round(s)}s ago`;
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} d ago`;
+}
+const stateClass = (st) => {
+  const s = String(st || "").toLowerCase();
+  if (["running", "online", "started", "up", "ok", "available", "home", "disarmed", "active"].includes(s)) return "ok";
+  if (["stopped", "exited", "offline", "down", "error", "fence", "dead", "armed_away", "armed_home", "triggered"].includes(s)) return "crit";
+  if (!s || s === "unchecked" || s === "not_home") return "off";
+  return "warn";
+};
+const pill = (text, cls) => h("span", { class: `pill ${cls ?? stateClass(text)}`, text: String(text ?? "–").replace(/_/g, " ") });
+
+/* ============================================================ state */
+const VIEWS = [
+  { id: "overview", label: "Overview", icon: "overview", group: "Dashboard" },
+  { id: "compute", label: "Proxmox", icon: "server", group: "Infrastructure", src: ["proxmox"] },
+  { id: "backups", label: "Backups", icon: "archive", group: "Infrastructure", src: ["pbs"] },
+  { id: "containers", label: "Containers", icon: "box", group: "Infrastructure", src: ["portainer", "docker"] },
+  { id: "network", label: "Network", icon: "network", group: "Infrastructure", src: ["unifi"] },
+  { id: "home", label: "Home", icon: "home", group: "Smart home", src: ["homeassistant"] },
+  { id: "services", label: "Services", icon: "globe", group: "Shortcuts", src: ["services"] },
+  { id: "notes", label: "Notes", icon: "book", group: "Shortcuts" },
+];
+const state = {
+  data: null, view: "overview", lastOk: 0, loading: false,
+  q: { guests: "", containers: "", notes: "" }, showStopped: true,
+  history: {}, note: null, notes: null,
+};
+
+/* ============================================================ chrome */
+function buildChrome() {
+  $("brand-mark").append(icon("layers"));
+  $("refresh-btn").append(icon("refresh"));
+  $("logout-btn").append(icon("logout"));
+  setThemeIcon();
+  $("theme-btn").addEventListener("click", () => {
+    const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", next);
+    try { localStorage.setItem("hd-theme", next); } catch (e) { /* ignore */ }
+    setThemeIcon();
+  });
+  $("refresh-btn").addEventListener("click", () => load(true));
+  $("logout-btn").addEventListener("click", async () => {
+    await fetch("/api/logout", { method: "POST", headers: { "X-Requested-With": "homelab-dashboard" } });
+    location.replace("/login");
+  });
+  window.addEventListener("hashchange", route);
+}
+
+function setThemeIcon() {
+  const dark = document.documentElement.getAttribute("data-theme") === "dark";
+  $("theme-btn").replaceChildren(icon(dark ? "sun" : "moon"));
+}
+
+function renderNav() {
+  const alerts = state.data?.alerts || [];
+  const nav = $("nav");
+  nav.replaceChildren();
+  let group = null;
+  for (const v of VIEWS) {
+    if (v.group !== group) { group = v.group; nav.append(h("div", { class: "nav-label", text: group })); }
+    const mine = v.id === "overview" ? alerts : alerts.filter((a) => (v.src || []).includes(a.source));
+    const crit = mine.some((a) => a.level === "critical");
+    nav.append(h("a", { href: `#${v.id}`, class: state.view === v.id ? "active" : "" },
+      icon(v.icon), h("span", { text: v.label }),
+      mine.length ? h("span", { class: `count ${crit ? "" : "warn"}`, text: mine.length }) : null));
+  }
+}
+
+function tickUpdated() {
+  const el = $("updated");
+  if (!state.lastOk) return;
+  const stale = Date.now() / 1000 - state.lastOk > (state.data?.refresh || 30) * 3;
+  el.replaceChildren(h("span", { class: `pulse-dot ${stale ? "stale" : ""}` }),
+    h("span", { class: "txt", text: `Updated ${ago(state.lastOk)}` }));
+}
+
+/* ============================================================ data */
+async function load(force = false) {
+  if (state.loading) return;
+  state.loading = true;
+  $("refresh-btn").classList.add("spin");
+  try {
+    const r = await fetch(`/api/data${force ? "?force=true" : ""}`, { credentials: "same-origin" });
+    if (r.status === 401) { location.replace("/login"); return; }
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    state.data = await r.json();
+    state.lastOk = state.data.generated;
+    recordHistory();
+    $("site-name").textContent = state.data.site;
+    $("crumb").textContent = state.data.site;
+    document.title = state.data.site;
+    $("avatar").textContent = (state.data.user || "?").slice(0, 1).toUpperCase();
+    $("sidebar-foot").textContent = `v${state.data.version} · refresh ${state.data.refresh}s`;
+    renderNav();
+    if (state.view !== "notes" || !state.notes) render();
+  } catch (e) {
+    $("updated").replaceChildren(h("span", { class: "pulse-dot stale" }), h("span", { class: "txt", text: "Connection problem" }));
+  } finally {
+    state.loading = false;
+    $("refresh-btn").classList.remove("spin");
+    tickUpdated();
+  }
+}
+
+function recordHistory() {
+  const px = src("proxmox");
+  for (const n of px?.nodes || []) {
+    const arr = (state.history[n.name] ||= []);
+    arr.push(n.cpu || 0);
+    if (arr.length > 40) arr.shift();
+  }
+}
+
+const src = (name) => state.data?.sources?.[name]?.data || null;
+
+function banner(name, label) {
+  const s = state.data?.sources?.[name];
+  if (!s) {
+    return h("div", { class: "banner info" }, icon("link"),
+      h("span", {}, `${label} is not connected yet. Add a `, h("code", { text: `${name}:` }), " section to config.yaml."));
+  }
+  if (!s.ok) {
+    return h("div", { class: "banner crit" }, icon("octagon"),
+      h("span", { text: `${label}: ${s.error}${s.data ? ` — showing data from ${ago(s.fetched)}` : ""}` }));
+  }
+  return null;
+}
+
+/* ============================================================ widgets */
+function ring(f, label, valueText) {
+  const r = 34, c = 2 * Math.PI * r;
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", "0 0 84 84");
+  const mk = (cls, off) => {
+    const ci = document.createElementNS(NS, "circle");
+    ci.setAttribute("cx", 42); ci.setAttribute("cy", 42); ci.setAttribute("r", r);
+    ci.setAttribute("class", cls);
+    if (off !== undefined) { ci.setAttribute("stroke-dasharray", c); ci.setAttribute("stroke-dashoffset", off); }
+    return ci;
+  };
+  svg.append(mk("trk"), mk(`val ${lvl(f)}`, c * (1 - Math.min(1, f))));
+  return h("div", { class: "ring" }, svg, h("div", { class: "ring-label" }, h("b", { text: valueText ?? pct(f) }), h("span", { text: label })));
+}
+
+function meter(f, text, warn, crit) {
+  return h("div", { class: "meter" },
+    h("div", { class: "meter-track" }, h("div", { class: `meter-fill ${lvl(f, warn, crit)}`, style: { width: pct(f) } })),
+    h("span", { class: "meter-val", text: text ?? pct(f) }));
+}
+
+function spark(values) {
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("class", "spark");
+  svg.setAttribute("viewBox", "0 0 200 38");
+  svg.setAttribute("preserveAspectRatio", "none");
+  if (values.length < 2) return svg;
+  const max = Math.max(0.25, ...values);
+  const pts = values.map((v, i) => [(i / (values.length - 1)) * 200, 36 - (v / max) * 32]);
+  const d = pts.map((p, i) => `${i ? "L" : "M"}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ");
+  const area = document.createElementNS(NS, "path");
+  area.setAttribute("class", "area"); area.setAttribute("d", `${d} L200,38 L0,38 Z`);
+  const line = document.createElementNS(NS, "path");
+  line.setAttribute("class", "line"); line.setAttribute("d", d);
+  svg.append(area, line);
+  return svg;
+}
+
+function kpi({ ico, tone = "", label, value, unit, foot, go }) {
+  return h("div", { class: `card kpi ${go ? "link clickable" : ""}`, onclick: go ? () => (location.hash = go) : null },
+    h("div", { class: "kpi-top" }, h("div", { class: `kpi-ico ${tone}` }, icon(ico)), label),
+    h("div", { class: "kpi-val" }, value, unit ? h("small", { text: ` ${unit}` }) : null),
+    h("div", { class: "kpi-foot", text: foot || "" }));
+}
+
+function section(title, tag, ...kids) {
+  return h("div", { class: "section" },
+    h("div", { class: "section-head" }, h("h2", { text: title }), tag ? h("span", { class: "tag", text: tag }) : null, h("span", { class: "spacer" })),
+    ...kids);
+}
+
+function table(cols, rows, empty = "Nothing to show") {
+  if (!rows.length) return h("div", { class: "empty" }, h("span", { text: empty }));
+  return h("div", { class: "table-wrap" }, h("table", {},
+    h("thead", {}, h("tr", {}, cols.map((c) => h("th", { text: c })))),
+    h("tbody", {}, rows.map((r) => h("tr", {}, r.map((cell) => (cell instanceof Node && cell.tagName === "TD") ? cell : h("td", {}, cell)))))));
+}
+
+function searchBox(key, placeholder) {
+  const input = h("input", { id: `search-${key}`, placeholder, value: state.q[key], type: "search", autocomplete: "off" });
+  input.addEventListener("input", () => { state.q[key] = input.value; key === "notes" ? loadNotes() : render(); });
+  return h("label", { class: "search" }, icon("search"), input);
+}
+
+function alertList(alerts, limit = 50) {
+  if (!alerts.length) {
+    return h("div", { class: "empty" }, h("div", { class: "big" }, icon("shieldcheck")),
+      h("b", { text: "All clear" }), h("span", { class: "tiny", text: "No warnings from any source." }));
+  }
+  return h("div", { class: "alerts" }, alerts.slice(0, limit).map((a) =>
+    h("div", { class: `alert ${a.level}` },
+      h("div", { class: "ico" }, icon(a.level === "critical" ? "octagon" : "alert")),
+      h("div", {}, h("div", { class: "src", text: a.source }), h("div", { class: "txt", text: a.text })))));
+}
+
+function nodeCard(n, guests) {
+  const online = n.status === "online";
+  const mine = guests.filter((g) => g.node === n.name);
+  return h("div", { class: "card" },
+    h("div", { class: "node-head" }, h("span", { class: `dot ${online ? "ok" : "crit"}` }),
+      h("span", { class: "name", text: n.name }), h("span", { class: "right" }, pill(n.status))),
+    h("div", { class: "node-body" },
+      h("div", { class: "rings" }, ring(n.cpu, "CPU"), ring(frac(n.mem, n.maxmem), "RAM")),
+      h("div", { class: "spark-wrap" }, h("div", { class: "tiny muted", text: "CPU trend" }), spark(state.history[n.name] || []))),
+    h("div", { class: "node-stats mt" },
+      h("div", { class: "kv" }, h("span", { text: "Memory" }), h("b", { text: `${bytes(n.mem)} of ${bytes(n.maxmem)}` })),
+      h("div", { class: "kv" }, h("span", { text: "Guests" }), h("b", { text: `${mine.filter((g) => g.status === "running").length} running` })),
+      h("div", { class: "kv" }, h("span", { text: "Uptime" }), h("b", { text: dur(n.uptime) }))));
+}
+
+/* ============================================================ views */
+const VIEW_FN = {};
+
+VIEW_FN.overview = () => {
+  const d = state.data, px = src("proxmox"), pb = src("pbs"), pt = src("portainer"), uf = src("unifi"), ha = src("homeassistant"), sv = src("services");
+  const crit = d.alerts.filter((a) => a.level === "critical").length, warn = d.alerts.length - crit;
+  const hr = new Date().getHours();
+  const greet = hr < 5 ? "Good night" : hr < 12 ? "Good morning" : hr < 18 ? "Good afternoon" : "Good evening";
+  const healthCls = crit ? "crit" : warn ? "warn" : "ok";
+  const healthTxt = crit ? `${crit} critical, ${warn} warning${warn === 1 ? "" : "s"}` : warn ? `${warn} warning${warn === 1 ? "" : "s"}` : "All systems operational";
+
+  const tiles = [];
+  if (px) {
+    const on = px.nodes.filter((n) => n.status === "online").length;
+    const run = px.guests.filter((g) => g.status === "running").length;
+    tiles.push(kpi({ ico: "server", label: "Nodes", value: `${on}`, unit: `/ ${px.nodes.length}`, tone: on === px.nodes.length ? "" : "crit",
+      foot: px.cluster.quorate ? `Cluster ${px.cluster.name || ""} quorate` : "No quorum!", go: "compute" }));
+    tiles.push(kpi({ ico: "layers", tone: "teal", label: "Guests", value: `${run}`, unit: `/ ${px.guests.length}`,
+      foot: `${px.ha.filter((x) => x.state === "started").length} HA started`, go: "compute" }));
+  }
+  if (pt) {
+    const all = pt.instances.flatMap((i) => i.hosts.flatMap((x) => x.containers));
+    tiles.push(kpi({ ico: "box", label: "Containers", value: `${all.filter((c) => c.state === "running").length}`, unit: `/ ${all.length}`,
+      foot: `${pt.instances.length} Portainer host${pt.instances.length === 1 ? "" : "s"}`, go: "containers" }));
+  }
+  if (uf) {
+    const on = uf.devices.filter((x) => x.state === "ONLINE").length;
+    tiles.push(kpi({ ico: "network", tone: on === uf.devices.length ? "teal" : "warn", label: "UniFi devices", value: `${on}`, unit: `/ ${uf.devices.length}`,
+      foot: `${uf.clients} clients connected`, go: "network" }));
+  }
+  if (pb) {
+    const oldest = pb.backups.reduce((m, b) => Math.min(m, b.last || 0), Infinity);
+    const ds = pb.datastores[0];
+    const age = oldest === Infinity ? null : (Date.now() / 1000 - oldest) / 3600;
+    tiles.push(kpi({ ico: "archive", tone: age !== null && age > 26 ? "warn" : "ok", label: "Backups",
+      value: age === null ? "–" : `${Math.round(age)}`, unit: age === null ? "" : "h oldest",
+      foot: ds ? `${pb.backups.length} guests · ${ds.store} ${pct(frac(ds.used, ds.total))} used` : "", go: "backups" }));
+  }
+  if (ha) {
+    const alarm = ha.entities.find((e) => e.entity_id.startsWith("alarm_control_panel."));
+    const people = ha.entities.filter((e) => e.entity_id.startsWith("person."));
+    tiles.push(kpi({ ico: alarm && alarm.state.startsWith("armed") ? "lock" : "home", tone: alarm && alarm.state.startsWith("armed") ? "crit" : "ok",
+      label: "Home", value: alarm ? alarm.state.replace(/_/g, " ") : `${ha.entity_count}`, unit: alarm ? "" : "entities",
+      foot: people.length ? `${people.filter((p) => p.state === "home").length} of ${people.length} people home` : `HA ${ha.version}`, go: "home" }));
+  }
+
+  const cluster = px
+    ? section("Cluster", `${px.cluster.name || ""} · ${px.nodes.length} nodes`, h("div", { class: "grid g-3" }, px.nodes.map((n) => nodeCard(n, px.guests))))
+    : h("div", { class: "section" }, banner("proxmox", "Proxmox"));
+  const services = sv
+    ? h("div", {}, h("div", { class: "section-head" }, h("h2", { text: "Services" }), h("span", { class: "tag", text: `${sv.services.filter((x) => x.state === "up").length}/${sv.services.length} up` })),
+      h("div", { class: "grid g-cards" }, sv.services.map(svcTile)))
+    : h("div", {}, banner("services", "Service checks"));
+  const name = d.user ? d.user.charAt(0).toUpperCase() + d.user.slice(1) : "";
+
+  return [
+    h("div", { class: "hero" },
+      h("div", {}, h("h2", { text: `${greet}${name ? `, ${name}` : ""}` }), h("p", { text: `Here's how ${d.site} is doing right now.` })),
+      h("span", { class: "spacer" }),
+      h("span", { class: `health ${healthCls}` }, icon(crit ? "octagon" : warn ? "alert" : "shieldcheck"), healthTxt)),
+    h("div", { class: "grid g-kpi" }, tiles),
+    cluster,
+    h("div", { class: "grid g-2 section" },
+      services,
+      h("div", {}, h("div", { class: "section-head" }, h("h2", { text: "Alerts" }), h("span", { class: "tag", text: d.alerts.length ? `${d.alerts.length} open` : "" })),
+        h("div", { class: "card" }, alertList(d.alerts, 8)))),
+  ];
+};
+
+VIEW_FN.compute = () => {
+  const px = src("proxmox");
+  const b = banner("proxmox", "Proxmox");
+  if (!px) return [b];
+  const q = state.q.guests.toLowerCase();
+  const guests = px.guests.filter((g) => !q || `${g.vmid} ${g.name} ${g.node} ${g.status} ${g.type}`.toLowerCase().includes(q));
+  const cpuUsed = px.nodes.reduce((s, n) => s + n.cpu * n.maxcpu, 0), cpuMax = px.nodes.reduce((s, n) => s + n.maxcpu, 0);
+  const memUsed = px.nodes.reduce((s, n) => s + n.mem, 0), memMax = px.nodes.reduce((s, n) => s + n.maxmem, 0);
+  const replFail = px.replication.filter((r) => r.fail_count).length;
+  const byStore = {};
+  for (const s of px.storage) (byStore[s.storage] ||= []).push(s);
+  const guestName = Object.fromEntries(px.guests.map((g) => [String(g.vmid), g.name]));
+
+  return [
+    b,
+    h("div", { class: "grid g-kpi" },
+      kpi({ ico: "shieldcheck", tone: px.cluster.quorate ? "ok" : "crit", label: "Cluster", value: px.cluster.quorate ? "Quorate" : "No quorum", foot: `${px.cluster.name || ""} · config v${px.cluster.version ?? "?"}` }),
+      kpi({ ico: "cpu", label: "Cluster CPU", value: pct(frac(cpuUsed, cpuMax)), foot: `${cpuMax} threads total` }),
+      kpi({ ico: "layers", tone: "teal", label: "Cluster memory", value: pct(frac(memUsed, memMax)), foot: `${bytes(memUsed)} of ${bytes(memMax)}` }),
+      kpi({ ico: "replicate", tone: replFail ? "warn" : "ok", label: "Replication", value: `${px.replication.length - replFail}`, unit: `/ ${px.replication.length} OK`, foot: "jobs across all nodes" })),
+    section("Nodes", null, h("div", { class: "grid g-3" }, px.nodes.map((n) => nodeCard(n, px.guests)))),
+    section("Guests", `${px.guests.filter((g) => g.status === "running").length} of ${px.guests.length} running`,
+      h("div", { class: "toolbar" }, searchBox("guests", "Filter guests…")),
+      h("div", { class: "card flush mt" }, table(["ID", "Name", "Node", "Status", "HA", "CPU", "Memory", "Uptime"], guests.map((g) => [
+        h("td", { class: "num mono", text: g.vmid }),
+        h("div", { class: "cell-name" }, h("span", { class: `type-badge ${g.type === "CT" ? "ct" : ""}`, text: g.type }), g.name),
+        g.node, pill(g.status), g.hastate ? pill(g.hastate) : h("span", { class: "muted", text: "–" }),
+        meter(g.cpu), meter(frac(g.mem, g.maxmem), bytes(g.mem)), h("td", { class: "num", text: dur(g.uptime) }),
+      ]), "No guests match the filter"))),
+    section("Storage", null, h("div", { class: "grid g-3" }, Object.entries(byStore).map(([name, list]) =>
+      h("div", { class: "card" },
+        h("div", { class: "card-title" }, icon("disk"), name, h("span", { class: "sub", text: list[0].shared ? "shared" : list[0].plugin || "" })),
+        h("div", { class: "stack" }, list.map((s) => h("div", {},
+          h("div", { class: "meter-label" }, h("span", { text: s.shared ? "all nodes" : s.node }), h("b", { text: `${bytes(s.disk)} / ${bytes(s.maxdisk)}` })),
+          meter(frac(s.disk, s.maxdisk), undefined, 0.75, 0.85)))))))),
+    section("Replication", replFail ? `${replFail} failing` : "all healthy",
+      h("div", { class: "card flush" }, table(["Job", "Guest", "Target", "Last sync", "Status"], px.replication.map((r) => [
+        h("span", { class: "mono", text: r.id }), `${r.guest} ${guestName[String(r.guest)] || ""}`, r.target, ago(r.last_sync),
+        r.fail_count ? h("span", { title: r.error }, pill(`failed ×${r.fail_count}`, "crit")) : pill("OK", "ok"),
+      ]), "No replication jobs"))),
+  ];
+};
+
+VIEW_FN.backups = () => {
+  const pb = src("pbs");
+  const b = banner("pbs", "Proxmox Backup Server");
+  if (!pb) return [b];
+  const names = Object.fromEntries((src("proxmox")?.guests || []).map((g) => [String(g.vmid), g.name]));
+  const maxAge = 26 * 3600;
+  return [
+    b,
+    h("div", { class: "grid g-3" }, pb.datastores.map((d) => h("div", { class: "card" },
+      h("div", { class: "card-title" }, icon("archive"), d.store, h("span", { class: "sub", text: "datastore" })),
+      h("div", { class: "node-body" }, ring(frac(d.used, d.total), "used"),
+        h("div", { class: "node-stats" },
+          h("div", { class: "kv" }, h("span", { text: "Used" }), h("b", { text: bytes(d.used) })),
+          h("div", { class: "kv" }, h("span", { text: "Free" }), h("b", { text: bytes(d.avail) })),
+          h("div", { class: "kv" }, h("span", { text: "Total" }), h("b", { text: bytes(d.total) })),
+          d.error ? h("div", { class: "kv" }, h("span", { text: "Error" }), h("b", { text: d.error })) : null))))),
+    section("Backup groups", `${pb.backups.length} groups`,
+      h("div", { class: "card flush" }, table(["Type", "ID", "Guest", "Last backup", "Snapshots", "Status"], pb.backups.map((x) => {
+        const age = Date.now() / 1000 - (x.last || 0);
+        return [
+          h("span", { class: `type-badge ${x.type === "ct" ? "ct" : ""}`, text: (x.type || "").toUpperCase() }),
+          h("span", { class: "mono", text: x.id }), names[x.id] || x.comment || h("span", { class: "muted", text: "–" }),
+          h("span", { title: x.last ? new Date(x.last * 1000).toLocaleString() : "" }, ago(x.last)),
+          h("td", { class: "num", text: x.count }),
+          age > maxAge ? pill("overdue", "warn") : pill("OK", "ok"),
+        ];
+      }), "No backups yet"))),
+  ];
+};
+
+VIEW_FN.containers = () => {
+  const pt = src("portainer");
+  const b = banner("portainer", "Portainer");
+  if (!pt) return [b];
+  const q = state.q.containers.toLowerCase();
+  const stoppedToggle = h("input", { type: "checkbox", id: "show-stopped" });
+  stoppedToggle.checked = state.showStopped;
+  stoppedToggle.addEventListener("change", () => { state.showStopped = stoppedToggle.checked; render(); });
+  return [
+    b,
+    h("div", { class: "toolbar" }, searchBox("containers", "Filter by name, image or stack…"),
+      h("label", { class: "toggle" }, stoppedToggle, "Show stopped")),
+    pt.instances.map((inst) => {
+      let host = "";
+      try { host = new URL(inst.url).hostname; } catch (e) { /* ignore */ }
+      const all = inst.hosts.flatMap((x) => x.containers);
+      const rows = all.filter((c) => (state.showStopped || c.state === "running")
+        && (!q || `${c.name} ${c.image} ${c.stack || ""}`.toLowerCase().includes(q)));
+      return section(inst.name, `${all.filter((c) => c.state === "running").length}/${all.length} running`,
+        inst.error ? h("div", { class: "banner crit" }, icon("octagon"), inst.error) : null,
+        h("div", { class: "card flush" }, table(["Container", "Stack", "Image", "State", "Status", "Ports"], rows.map((c) => [
+          h("div", { class: "cell-name" }, h("span", { class: `dot ${stateClass(c.state)}` }), c.name),
+          c.stack ? h("span", { class: "chip", text: c.stack }) : h("span", { class: "muted", text: "–" }),
+          h("span", { class: "mono muted", text: c.image }), pill(c.state), h("span", { class: "muted", text: c.status }),
+          h("div", { class: "row" }, c.ports.map((p) => host
+            ? h("a", { href: `${p === 443 || p === 8443 || p === 9443 ? "https" : "http"}://${host}:${p}`, target: "_blank", rel: "noopener noreferrer", class: "chip", text: p })
+            : h("span", { class: "chip", text: p }))),
+        ]), "No containers match")),
+        h("div", { class: "tiny muted mt" }, h("a", { href: inst.url, target: "_blank", rel: "noopener noreferrer" }, "Open Portainer ", icon("external"))));
+    }),
+  ];
+};
+
+function devIcon(d) {
+  const m = `${d.model || ""}`.toUpperCase();
+  if ((d.features || []).includes("accessPoint") || /^U[67]|AP|NANOHD|LITE/.test(m)) return "wifi";
+  if (/UDM|UCG|UXG|UDR|GATEWAY|CLOUD/.test(m)) return "router";
+  if (/NAS|UNAS/.test(m)) return "disk";
+  if ((d.features || []).includes("switching") || /USW|SWITCH/.test(m)) return "switch";
+  return "network";
+}
+
+VIEW_FN.network = () => {
+  const uf = src("unifi");
+  const b = banner("unifi", "UniFi");
+  if (!uf) return [b];
+  const colors = ["var(--accent)", "var(--accent-2)", "var(--warn)", "var(--crit)", "var(--off)"];
+  const types = Object.entries(uf.clients_by_type || {});
+  const total = types.reduce((s, [, n]) => s + n, 0) || 1;
+  const on = uf.devices.filter((x) => x.state === "ONLINE").length;
+  return [
+    b,
+    h("div", { class: "grid g-kpi" },
+      kpi({ ico: "network", tone: on === uf.devices.length ? "ok" : "warn", label: "Devices online", value: `${on}`, unit: `/ ${uf.devices.length}`, foot: `Site ${uf.site || "default"}` }),
+      kpi({ ico: "users", tone: "teal", label: "Clients", value: `${uf.clients}`, foot: "currently connected" }),
+      kpi({ ico: "shield", label: "UniFi Network", value: uf.version || "–", foot: "application version" })),
+    types.length ? section("Clients by connection", null, h("div", { class: "card" },
+      h("div", { class: "stackbar" }, types.map(([, n], i) => h("span", { style: { width: pct(n / total), background: colors[i % colors.length] } }))),
+      h("div", { class: "legend" }, types.map(([t, n], i) => h("span", {}, h("i", { style: { background: colors[i % colors.length] } }), `${t} ${n}`))))) : null,
+    section("Devices", null, h("div", { class: "grid g-cards" }, uf.devices.map((d) => h("div", { class: "card" },
+      h("div", { class: "dev" }, h("div", { class: "dev-ico" }, icon(devIcon(d))),
+        h("div", {}, h("div", { class: "dev-name", text: d.name || d.mac }), h("div", { class: "dev-meta", text: d.model || "" })),
+        h("span", { class: "grow" }), pill(d.state === "ONLINE" ? "online" : (d.state || "unknown").toLowerCase())),
+      h("div", { class: "kv mt" }, h("span", { text: "IP" }), h("b", { class: "mono", text: d.ip || "–" })))))),
+  ];
+};
+
+function sensorIcon(e) {
+  const dc = e.device_class;
+  if (dc === "window") return "window";
+  if (dc === "motion") return "motion";
+  return "door";
+}
+
+VIEW_FN.home = () => {
+  const ha = src("homeassistant");
+  const b = banner("homeassistant", "Home Assistant");
+  if (!ha) return [b];
+  const alarm = ha.entities.find((e) => e.entity_id.startsWith("alarm_control_panel."));
+  const people = ha.entities.filter((e) => e.entity_id.startsWith("person."));
+  const sensors = ha.entities.filter((e) => e.entity_id.startsWith("binary_sensor."));
+  const others = ha.entities.filter((e) => !/^(alarm_control_panel|person|binary_sensor)\./.test(e.entity_id));
+  const open = sensors.filter((s) => s.state === "on").length;
+  const alarmCls = !alarm ? "" : alarm.state.startsWith("armed") || alarm.state === "triggered" ? "armed" : alarm.state === "disarmed" ? "disarmed" : "pending";
+  return [
+    b,
+    h("div", { class: "grid g-3" },
+      alarm ? h("div", { class: "card" }, h("div", { class: `alarm ${alarmCls}` },
+        h("div", { class: "alarm-ico" }, icon(alarmCls === "disarmed" ? "unlock" : "lock")),
+        h("div", {}, h("div", { class: "muted tiny", text: alarm.name }), h("div", { class: "alarm-state", text: alarm.state.replace(/_/g, " ") })))) : null,
+      people.length ? h("div", { class: "card" }, h("div", { class: "card-title" }, icon("users"), "People"),
+        h("div", { class: "people" }, people.map((p) => h("div", { class: "person" },
+          h("div", { class: `avatar ${p.state === "home" ? "" : "away"}`, text: (p.name || "?").slice(0, 1) }),
+          h("div", {}, h("div", { text: p.name }), h("div", { class: "tiny muted", text: p.state === "home" ? "Home" : p.state === "not_home" ? "Away" : p.state })))))) : null,
+      h("div", { class: "card" }, h("div", { class: "card-title" }, icon("home"), "Home Assistant", h("span", { class: "sub right", text: ha.version })),
+        h("div", { class: "stack" },
+          h("div", { class: "kv" }, h("span", { text: "Entities" }), h("b", { text: ha.entity_count })),
+          h("div", { class: "kv" }, h("span", { text: "Lights on" }), h("b", { text: ha.lights_on })),
+          h("div", { class: "kv" }, h("span", { text: "Unavailable" }), h("b", { text: ha.unavailable_count }))))),
+    sensors.length ? section("Doors, windows & motion", open ? `${open} open / active` : "all closed",
+      h("div", { class: "grid g-cards" }, sensors.map((s) => h("div", { class: `sensor ${s.state === "on" ? "open" : ""}` },
+        h("div", { class: "s-ico" }, icon(sensorIcon(s))),
+        h("div", {}, h("div", { text: s.name }), h("div", { class: "s-state", text: s.state === "on" ? (s.device_class === "motion" ? "Motion" : "Open") : s.state === "off" ? (s.device_class === "motion" ? "Clear" : "Closed") : s.state })))))) : null,
+    others.length ? section("Other entities", null, h("div", { class: "card flush" }, table(["Entity", "State"], others.map((e) => [
+      h("div", { class: "cell-name" }, e.name, h("span", { class: "sub mono", text: e.entity_id })), `${e.state}${e.unit ? ` ${e.unit}` : ""}`])))) : null,
+    ha.unavailable_count ? section("Unavailable entities", `${ha.unavailable_count}`, h("div", { class: "card" },
+      h("div", { class: "row" }, ha.unavailable.map((u) => h("span", { class: "chip mono", text: u }))))) : null,
+  ];
+};
+
+function svcTile(s) {
+  const ico = hasIcon(s.icon) ? s.icon : "globe";
+  return h("a", { class: "card link svc", href: s.url, target: "_blank", rel: "noopener noreferrer" },
+    h("div", { class: "svc-ico" }, icon(ico)),
+    h("div", { style: { minWidth: "0" } }, h("div", { class: "svc-name", text: s.name }),
+      h("div", { class: "svc-meta", text: s.description || (s.url || "").replace(/^https?:\/\//, "") })),
+    h("div", { class: "svc-right" }, s.state === "unchecked" ? h("span", { class: "dot" }) : h("span", { class: `dot ${s.state === "up" ? "ok" : "crit"}` }),
+      s.ms !== null && s.ms !== undefined ? h("span", { class: "svc-ms", text: `${s.ms} ms` }) : null));
+}
+
+VIEW_FN.services = () => {
+  const sv = src("services");
+  const b = banner("services", "Service checks");
+  if (!sv) return [b];
+  const groups = {};
+  for (const s of sv.services) (groups[s.group] ||= []).push(s);
+  return [b, Object.entries(groups).map(([g, list]) =>
+    section(g, `${list.filter((x) => x.state === "up").length}/${list.length} up`, h("div", { class: "grid g-cards" }, list.map(svcTile))))];
+};
+
+/* ---------------------------------------------------------- notes */
+async function loadNotes() {
+  const r = await fetch(`/api/notes?q=${encodeURIComponent(state.q.notes)}`);
+  if (r.status === 401) { location.replace("/login"); return; }
+  state.notes = (await r.json()).notes;
+  if (!state.note && state.notes.length) await openNote(state.notes[0].path, false);
+  render();
+}
+async function openNote(path, rerender = true) {
+  const r = await fetch(`/api/notes/${path.split("/").map(encodeURIComponent).join("/")}`);
+  state.note = r.ok ? await r.json() : null;
+  if (rerender) render();
+}
+
+VIEW_FN.notes = () => {
+  if (!state.notes) { loadNotes(); return [h("div", { class: "skel", style: { height: "300px" } })]; }
+  const list = h("div", { class: "card note-list" }, searchBox("notes", "Search notes…"),
+    state.notes.length ? state.notes.map((n) => h("button", { class: `note-item ${state.note?.path === n.path ? "active" : ""}`, onclick: () => openNote(n.path) },
+      h("div", { class: "t", text: n.title }), h("div", { class: "m", text: `${n.folder ? `${n.folder} · ` : ""}${ago(n.modified)}` }),
+      (n.hits || []).map((x) => h("div", { class: "hit", text: x }))))
+      : h("div", { class: "empty" }, h("span", { text: "No notes found. Put .md files in the notes folder on the server." })));
+  const body = h("div", { class: "card" });
+  if (state.note) {
+    const prose = h("article", { class: "prose" });
+    prose.innerHTML = state.note.html; // rendered server-side by markdown-it with raw HTML disabled
+    for (const a of prose.querySelectorAll("a[href]")) {
+      const href = a.getAttribute("href");
+      if (/^https?:/i.test(href)) { a.target = "_blank"; a.rel = "noopener noreferrer"; continue; }
+      if (/\.md(#.*)?$/i.test(href)) {
+        const base = state.note.path.split("/").slice(0, -1);
+        for (const part of href.replace(/#.*$/, "").split("/")) { if (part === "..") base.pop(); else if (part && part !== ".") base.push(part); }
+        const target = base.join("/");
+        a.addEventListener("click", (ev) => { ev.preventDefault(); openNote(target); });
+      }
+    }
+    body.append(h("div", { class: "tiny muted", text: `${state.note.path} · updated ${ago(state.note.modified)}` }), prose);
+  } else {
+    body.append(h("div", { class: "empty" }, h("span", { text: "Pick a note on the left." })));
+  }
+  return [h("div", { class: "notes" }, list, body)];
+};
+
+/* ============================================================ render & routing */
+function render() {
+  if (!state.data && state.view !== "notes") {
+    $("content").replaceChildren(h("div", { class: "grid g-kpi" }, [1, 2, 3, 4, 5, 6].map(() => h("div", { class: "skel", style: { height: "118px" } }))));
+    return;
+  }
+  const active = document.activeElement;
+  const focusId = active && active.id ? active.id : null;
+  const caret = focusId && active.selectionStart;
+  const v = VIEWS.find((x) => x.id === state.view);
+  $("title").textContent = v.label;
+  const kids = [];
+  if (state.data?.demo) kids.push(h("div", { class: "demo-banner" }, icon("alert"), "Demo mode: sample data, not your lab."));
+  kids.push(...[VIEW_FN[state.view]()].flat(Infinity));
+  $("content").replaceChildren(...kids.filter(Boolean));
+  if (focusId) {
+    const el = $(focusId);
+    if (el) { el.focus(); if (caret !== null && el.setSelectionRange) el.setSelectionRange(caret, caret); }
+  }
+}
+
+function route() {
+  const id = (location.hash || "#overview").slice(1);
+  state.view = VIEWS.some((v) => v.id === id) ? id : "overview";
+  if (state.view === "notes") state.notes = null;
+  renderNav();
+  render();
+  window.scrollTo({ top: 0 });
+}
+
+buildChrome();
+route();
+load();
+(function poll() {
+  setTimeout(async () => { if (!document.hidden) await load(); poll(); }, 1000 * (state.data?.refresh || 30));
+})();
+setInterval(tickUpdated, 1000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });

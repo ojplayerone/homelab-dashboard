@@ -1,0 +1,320 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+import sys
+import time
+from pathlib import Path
+from typing import Any, Awaitable, Callable
+
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from markdown_it import MarkdownIt
+from pydantic import BaseModel
+
+from . import auth, demo
+from .config import load_lab_config, settings
+from .connectors import homeassistant, pbs, portainer, proxmox, pulse, services, unifi
+from .connectors.base import ConnectorError
+
+log = logging.getLogger("homelab-dashboard")
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+
+STATIC = Path(__file__).parent / "static"
+VERSION = "1.0.0"
+
+problems = settings.validate()
+if problems:
+    for p in problems:
+        log.error("config: %s", p)
+    sys.exit("Refusing to start without a configured login. See README > Install.")
+
+lab = load_lab_config(settings.config_path)
+REFRESH = max(10, int(lab.get("refresh_seconds", 30)))
+
+app = FastAPI(title="Homelab Dashboard", docs_url=None, redoc_url=None, openapi_url=None)
+
+
+# ---------------------------------------------------------------- security headers
+CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+       "connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; "
+       "form-action 'self'; frame-ancestors 'none'")
+
+
+@app.middleware("http")
+async def headers_and_auth(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+    path = request.url.path
+    public = path in ("/login", "/api/login", "/api/login-info", "/healthz") or path.startswith("/static/")
+    if not public and not auth.get_session(request.cookies.get(auth.COOKIE_NAME)):
+        if path.startswith("/api/"):
+            resp: Response = JSONResponse({"detail": "not authenticated"}, status_code=401)
+        else:
+            resp = RedirectResponse("/login", status_code=303)
+    elif request.method == "POST" and request.headers.get("x-requested-with") != "homelab-dashboard":
+        # Custom header = cross-site requests need a CORS preflight, which we never allow.
+        resp = JSONResponse({"detail": "missing request header"}, status_code=403)
+    else:
+        resp = await call_next(request)
+    resp.headers["Content-Security-Policy"] = CSP
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Referrer-Policy"] = "no-referrer"
+    resp.headers["X-Frame-Options"] = "DENY"
+    resp.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), interest-cohort=()"
+    resp.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+    if path.startswith("/api/") or path in ("/", "/login"):
+        resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+# ---------------------------------------------------------------- auth endpoints
+class LoginBody(BaseModel):
+    username: str
+    password: str
+    otp: str = ""
+
+
+def _client_ip(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
+
+
+@app.post("/api/login")
+async def login(body: LoginBody, request: Request) -> Response:
+    ip = _client_ip(request)
+    wait = auth.is_locked(ip)
+    if wait:
+        return JSONResponse({"detail": f"Too many attempts. Try again in {wait // 60 + 1} min."}, status_code=429)
+    ok = await asyncio.to_thread(auth.check_credentials, body.username[:128], body.password[:1024], body.otp[:16], ip)
+    if not ok:
+        log.warning("failed login from %s", ip)
+        await asyncio.sleep(0.6)
+        return JSONResponse({"detail": "Invalid credentials."}, status_code=401)
+    token = auth.create_session(settings.username)
+    log.info("login from %s", ip)
+    resp = JSONResponse({"ok": True})
+    resp.set_cookie(auth.COOKIE_NAME, token, max_age=int(settings.session_hours * 3600), httponly=True,
+                    secure=settings.cookie_secure, samesite="strict", path="/")
+    return resp
+
+
+@app.post("/api/logout")
+async def logout(request: Request) -> Response:
+    auth.destroy_session(request.cookies.get(auth.COOKIE_NAME))
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(auth.COOKIE_NAME, path="/")
+    return resp
+
+
+@app.get("/api/login-info")
+async def login_info() -> dict:
+    return {"otp": bool(settings.totp_secret), "site": lab.get("site_name") or "Home Lab", "demo": settings.demo}
+
+
+# ---------------------------------------------------------------- data hub
+SourceFn = Callable[[], Awaitable[dict]]
+
+
+def _sources() -> dict[str, SourceFn]:
+    s: dict[str, SourceFn] = {}
+    if lab.get("proxmox"):
+        s["proxmox"] = lambda: proxmox.fetch(lab["proxmox"])
+    if lab.get("pbs"):
+        s["pbs"] = lambda: pbs.fetch(lab["pbs"])
+    if lab.get("portainer"):
+        s["portainer"] = lambda: portainer.fetch(lab["portainer"])
+    if lab.get("homeassistant"):
+        s["homeassistant"] = lambda: homeassistant.fetch(lab["homeassistant"])
+    if lab.get("unifi"):
+        s["unifi"] = lambda: unifi.fetch(lab["unifi"])
+    if lab.get("pulse"):
+        s["pulse"] = lambda: pulse.fetch(lab["pulse"])
+    if lab.get("services"):
+        s["services"] = lambda: services.fetch(lab["services"])
+    return s
+
+
+SOURCES: dict[str, SourceFn] = (
+    {k: (lambda f=f: asyncio.to_thread(f)) for k, f in demo.SOURCES.items()} if settings.demo else _sources()
+)
+_cache: dict[str, dict[str, Any]] = {}
+_lock = asyncio.Lock()
+
+
+async def _run(name: str, fn: SourceFn) -> dict[str, Any]:
+    started = time.time()
+    try:
+        data = await asyncio.wait_for(fn(), timeout=20)
+        return {"ok": True, "error": None, "data": data, "fetched": started}
+    except ConnectorError as exc:
+        err = str(exc)
+    except asyncio.TimeoutError:
+        err = "timed out"
+    except Exception as exc:  # never leak details such as headers
+        log.exception("source %s failed", name)
+        err = f"unexpected {type(exc).__name__}"
+    prev = _cache.get(name, {})
+    return {"ok": False, "error": err, "data": prev.get("data"), "fetched": prev.get("fetched")}
+
+
+async def _refresh(force: bool = False) -> None:
+    async with _lock:
+        now = time.time()
+        stale = {n: f for n, f in SOURCES.items()
+                 if force or now - _cache.get(n, {}).get("checked", 0) > REFRESH - 2}
+        if not stale:
+            return
+        results = await asyncio.gather(*(_run(n, f) for n, f in stale.items()))
+        for n, r in zip(stale, results):
+            r["checked"] = now
+            _cache[n] = r
+
+
+def _alerts() -> list[dict]:
+    out: list[dict] = []
+    now = time.time()
+
+    def add(level: str, source: str, text: str) -> None:
+        out.append({"level": level, "source": source, "text": text})
+
+    for name, entry in _cache.items():
+        if not entry.get("ok"):
+            add("critical", name, f"Cannot reach {name}: {entry.get('error')}")
+    px = (_cache.get("proxmox") or {}).get("data") or {}
+    if px:
+        if not px.get("cluster", {}).get("quorate", True):
+            add("critical", "proxmox", "Cluster is NOT quorate")
+        for n in px.get("nodes", []):
+            if n["status"] != "online":
+                add("critical", "proxmox", f"Node {n['name']} is {n['status']}")
+            elif n["maxmem"] and n["mem"] / n["maxmem"] > 0.9:
+                add("warning", "proxmox", f"Node {n['name']} memory above 90%")
+        for h in px.get("ha", []):
+            if h.get("state") not in ("started", "ignored", "stopped"):
+                add("warning", "proxmox", f"HA {h['sid']} is {h.get('state')}")
+        for r in px.get("replication", []):
+            if r.get("fail_count"):
+                add("warning", "proxmox", f"Replication {r['id']} failing ({r['fail_count']}x)")
+        for s in px.get("storage", []):
+            if s["maxdisk"] and s["disk"] / s["maxdisk"] > 0.85:
+                add("warning", "proxmox", f"Storage {s['storage']} on {s['node']} above 85%")
+        for t in px.get("failed_tasks", [])[:5]:
+            add("warning", "proxmox", f"Task {t['type']} {t.get('id') or ''} on {t['node']} failed: {t['status']}")
+    pb = (_cache.get("pbs") or {}).get("data") or {}
+    max_age = float(lab.get("pbs", {}).get("max_backup_age_hours", 26)) * 3600
+    for b in pb.get("backups", []):
+        if b.get("last") and now - b["last"] > max_age:
+            hours = int((now - b["last"]) / 3600)
+            add("warning", "pbs", f"Last backup of {b['type']}/{b['id']} is {hours} h old")
+    for d in pb.get("datastores", []):
+        if d.get("total") and d["used"] / d["total"] > 0.85:
+            add("warning", "pbs", f"Datastore {d['store']} above 85%")
+    for inst in ((_cache.get("portainer") or {}).get("data") or {}).get("instances", []):
+        if inst.get("error"):
+            add("warning", "portainer", f"{inst['name']}: {inst['error']}")
+        for h in inst.get("hosts", []):
+            for c in h.get("containers", []):
+                if c["state"] in ("restarting", "dead") or "unhealthy" in (c.get("status") or ""):
+                    add("warning", "docker", f"{inst['name']}: {c['name']} is {c['status']}")
+    for d in ((_cache.get("unifi") or {}).get("data") or {}).get("devices", []):
+        if d.get("state") not in ("ONLINE", None):
+            add("warning", "unifi", f"{d['name']} is {str(d['state']).lower()}")
+    for s in ((_cache.get("services") or {}).get("data") or {}).get("services", []):
+        if s.get("state") == "down":
+            add("critical", "services", f"{s['name']} is down")
+    pu = (_cache.get("pulse") or {}).get("data") or {}
+    for a in pu.get("alerts", []):
+        add("critical" if a["level"] == "critical" else "warning", "pulse", f"{a['resource']}: {a['message']}".strip(": "))
+    order = {"critical": 0, "warning": 1, "info": 2}
+    out.sort(key=lambda a: order.get(a["level"], 3))
+    return out
+
+
+@app.get("/api/data")
+async def data(force: bool = False) -> dict:
+    await _refresh(force)
+    return {
+        "site": lab.get("site_name") or ("Demo Lab" if settings.demo else "Home Lab"),
+        "version": VERSION, "demo": settings.demo, "refresh": REFRESH, "generated": time.time(),
+        "user": settings.username,
+        "sources": {k: {kk: vv for kk, vv in v.items() if kk != "checked"} for k, v in _cache.items()},
+        "alerts": _alerts(),
+    }
+
+
+# ---------------------------------------------------------------- notes (markdown docs on the host)
+_md = MarkdownIt("commonmark", {"html": False, "linkify": False, "typographer": False}).enable("table").enable("strikethrough")
+
+
+def _note_files() -> list[Path]:
+    root = settings.notes_dir
+    if not root.is_dir():
+        return []
+    files = [p for p in root.rglob("*.md") if p.is_file() and len(p.relative_to(root).parts) <= 3
+             and not any(part.startswith(".") for part in p.relative_to(root).parts)]
+    return sorted(files, key=lambda p: str(p.relative_to(root)).lower())
+
+
+def _note_path(name: str) -> Path:
+    root = settings.notes_dir.resolve()
+    target = (root / name).resolve()
+    if root not in target.parents or target.suffix != ".md" or not target.is_file():
+        raise HTTPException(404, "note not found")
+    return target
+
+
+def _title(p: Path) -> str:
+    try:
+        with p.open(encoding="utf-8") as fh:
+            for line in fh:
+                if line.startswith("# "):
+                    return line[2:].strip()
+    except OSError:
+        pass
+    return p.stem.replace("-", " ").replace("_", " ").title()
+
+
+@app.get("/api/notes")
+async def notes_list(q: str = "") -> dict:
+    root = settings.notes_dir
+    items = []
+    q = q.strip().lower()[:100]
+    for p in _note_files():
+        rel = str(p.relative_to(root))
+        item = {"path": rel, "title": _title(p), "folder": str(p.parent.relative_to(root)).replace(".", ""),
+                "modified": p.stat().st_mtime}
+        if q:
+            text = p.read_text(encoding="utf-8", errors="replace")
+            hits = [ln.strip() for ln in text.splitlines() if q in ln.lower()]
+            if not hits and q not in item["title"].lower():
+                continue
+            item["hits"] = [h[:160] for h in hits[:3]]
+        items.append(item)
+    return {"notes": items}
+
+
+@app.get("/api/notes/{name:path}")
+async def note(name: str) -> dict:
+    p = _note_path(name)
+    text = p.read_text(encoding="utf-8", errors="replace")
+    return {"path": name, "title": _title(p), "html": _md.render(text), "modified": p.stat().st_mtime}
+
+
+# ---------------------------------------------------------------- pages
+@app.get("/healthz")
+async def healthz() -> dict:
+    return {"ok": True}
+
+
+@app.get("/login")
+async def login_page(request: Request) -> Response:
+    if auth.get_session(request.cookies.get(auth.COOKIE_NAME)):
+        return RedirectResponse("/", status_code=303)
+    return FileResponse(STATIC / "login.html")
+
+
+@app.get("/")
+async def index() -> Response:
+    return FileResponse(STATIC / "index.html")
+
+
+app.mount("/static", StaticFiles(directory=STATIC), name="static")

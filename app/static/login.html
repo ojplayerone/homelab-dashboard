@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Sign in · Homelab</title>
+  <link rel="icon" href="/static/img/favicon.svg" type="image/svg+xml">
+  <script src="/static/js/theme.js"></script>
+  <link rel="stylesheet" href="/static/css/app.css">
+</head>
+<body>
+  <main class="login-wrap">
+    <form class="login-card" id="login-form" autocomplete="on" novalidate>
+      <div class="brand">
+        <div class="brand-mark" id="brand-mark"></div>
+        <div class="brand-text">
+          <div class="brand-name" id="site-name">Home Lab</div>
+          <div class="brand-sub">Control center</div>
+        </div>
+        <span class="grow"></span>
+        <button type="button" class="icon-btn" id="theme-btn" title="Toggle theme" aria-label="Toggle theme"></button>
+      </div>
+      <h1>Welcome back</h1>
+      <p class="lead">Sign in to see your lab.</p>
+      <div class="field">
+        <label for="username">Username</label>
+        <input id="username" name="username" autocomplete="username" required autofocus>
+      </div>
+      <div class="field">
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+      </div>
+      <div class="field hidden" id="otp-field">
+        <label for="otp">Authenticator code</label>
+        <input id="otp" name="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="8" pattern="[0-9 ]*">
+      </div>
+      <div class="form-error" id="error" role="alert"></div>
+      <button class="btn" id="submit" type="submit">Sign in</button>
+      <div class="login-foot">
+        <span class="lock-note" id="lock-note"></span>
+        <span id="demo-note"></span>
+      </div>
+    </form>
+  </main>
+  <script type="module" src="/static/js/login.js"></script>
+</body>
+</html>
