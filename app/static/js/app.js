@@ -246,6 +246,29 @@ function kpi({ ico, tone = "", label, value, unit, foot, go }) {
     h("div", { class: "kpi-foot", text: foot || "" }));
 }
 
+// Tiles in even rows: e.g. 8 tiles -> 4 + 4 instead of 7 + 1.
+const TILE_MIN = 170;
+function kpiRow(...tiles) {
+  const list = tiles.flat(Infinity).filter(Boolean);
+  const el = h("div", { class: "grid g-kpi balanced", "data-n": list.length }, list);
+  balance(el);
+  return el;
+}
+function balance(el) {
+  const n = Number(el.dataset.n) || 1;
+  const width = ($("content")?.clientWidth || window.innerWidth) - 56;
+  const maxCols = Math.max(1, Math.floor((width + 16) / (TILE_MIN + 16)));
+  const rows = Math.ceil(n / maxCols);
+  const cols = Math.ceil(n / rows);
+  el.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
+}
+let resizeTimer;
+window.addEventListener("resize", () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => document.querySelectorAll(".g-kpi.balanced").forEach(balance), 120);
+});
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
 function section(title, tag, ...kids) {
   return h("div", { class: "section" },
     h("div", { class: "section-head" }, h("h2", { text: title }), tag ? h("span", { class: "tag", text: tag }) : null, h("span", { class: "spacer" })),
@@ -316,7 +339,7 @@ VIEW_FN.overview = () => {
     const cams = pr.devices.filter((x) => x.kind === "Camera");
     const on = cams.filter((x) => x.state === "online").length;
     tiles.push(kpi({ ico: "camera", tone: on === cams.length ? "teal" : "crit", label: "Cameras", value: `${on}`, unit: `/ ${cams.length}`,
-      foot: `${pr.devices.filter((x) => x.kind === "Sensor" && x.open).length} sensors open`, go: "protect" }));
+      foot: `${plural(pr.devices.filter((x) => x.kind === "Sensor" && x.open).length, "sensor", "sensors")} open`, go: "protect" }));
   }
   if (pt) {
     const all = pt.instances.flatMap((i) => i.hosts.flatMap((x) => x.containers));
@@ -341,14 +364,14 @@ VIEW_FN.overview = () => {
     const withCi = gh.repos.filter((r) => r.ci);
     const ok = withCi.filter((r) => r.ci.conclusion === "success").length;
     tiles.push(kpi({ ico: "branch", tone: ok === withCi.length ? "ok" : "warn", label: "GitHub CI", value: `${ok}`, unit: `/ ${withCi.length}`,
-      foot: `${gh.repos.reduce((s, r) => s + (r.open_prs || 0), 0)} open PRs`, go: "github" }));
+      foot: `${gh.repos.reduce((s, r) => s + (r.open_prs || 0), 0)} open PR${gh.repos.reduce((s, r) => s + (r.open_prs || 0), 0) === 1 ? "" : "s"}`, go: "github" }));
   }
   if (ha) {
     const alarm = ha.entities.find((e) => e.entity_id.startsWith("alarm_control_panel."));
     const people = ha.entities.filter((e) => e.entity_id.startsWith("person."));
     tiles.push(kpi({ ico: alarm && alarm.state.startsWith("armed") ? "lock" : "home", tone: alarm && alarm.state.startsWith("armed") ? "crit" : "ok",
       label: "Home", value: alarm ? alarm.state.replace(/_/g, " ") : `${ha.entity_count}`, unit: alarm ? "" : "entities",
-      foot: people.length ? `${people.filter((p) => p.state === "home").length} of ${people.length} people home` : `HA ${ha.version}`, go: "home" }));
+      foot: people.length ? `${people.filter((p) => p.state === "home").length} of ${plural(people.length, "person", "people")} home` : `HA ${ha.version}`, go: "home" }));
   }
 
   const cluster = px
@@ -358,14 +381,14 @@ VIEW_FN.overview = () => {
     ? h("div", {}, h("div", { class: "section-head" }, h("h2", { text: "Services" }), h("span", { class: "tag", text: `${sv.services.filter((x) => x.state === "up").length}/${sv.services.length} up` })),
       h("div", { class: "grid g-cards" }, sv.services.map(svcTile)))
     : h("div", {}, banner("services", "Service checks"));
-  const name = d.user ? d.user.charAt(0).toUpperCase() + d.user.slice(1) : "";
+  const name = d.user || "";
 
   return [
     h("div", { class: "hero" },
       h("div", {}, h("h2", { text: `${greet}${name ? `, ${name}` : ""}` }), h("p", { text: `Here's how ${d.site} is doing right now.` })),
       h("span", { class: "spacer" }),
       h("span", { class: `health ${healthCls}` }, icon(crit ? "octagon" : warn ? "alert" : "shieldcheck"), healthTxt)),
-    h("div", { class: "grid g-kpi" }, tiles),
+    kpiRow(tiles),
     cluster,
     h("div", { class: "grid g-2 section" },
       services,
@@ -387,7 +410,7 @@ VIEW_FN.compute = () => {
 
   return [
     b,
-    h("div", { class: "grid g-kpi" },
+    kpiRow(
       kpi({ ico: "shieldcheck", tone: px.cluster.quorate ? "ok" : "crit", label: "Cluster", value: px.cluster.quorate ? "Quorate" : "No quorum", foot: `${px.cluster.name || ""} · config v${px.cluster.version ?? "?"}` }),
       kpi({ ico: "cpu", label: "Cluster CPU", value: pct(frac(cpuUsed, cpuMax)), foot: `${cpuMax} threads total` }),
       kpi({ ico: "layers", tone: "teal", label: "Cluster memory", value: pct(frac(memUsed, memMax)), foot: `${bytes(memUsed)} of ${bytes(memMax)}` }),
@@ -489,7 +512,7 @@ VIEW_FN.vms = () => {
     h("button", { class: state.guestType === k ? "on" : "", type: "button", onclick: () => { state.guestType = k; render(); } }, label)));
   return [
     b,
-    h("div", { class: "grid g-kpi" },
+    kpiRow(
       kpi({ ico: "monitor", label: "Virtual machines", value: `${run(vms)}`, unit: `/ ${vms.length}`, foot: "running" }),
       kpi({ ico: "box", tone: "teal", label: "LXC containers", value: `${run(cts)}`, unit: `/ ${cts.length}`, foot: "running" }),
       kpi({ ico: "cpu", label: "vCPUs assigned", value: `${vcpu}`, foot: `${px.nodes.reduce((s, n) => s + n.maxcpu, 0)} threads in the cluster` }),
@@ -533,7 +556,7 @@ VIEW_FN.protect = () => {
   return [
     b,
     pr.errors?.length ? h("div", { class: "banner info" }, icon("alert"), `Some device types could not be read: ${pr.errors.join("; ")}`) : null,
-    h("div", { class: "grid g-kpi" },
+    kpiRow(
       kpi({ ico: "camera", tone: cams.every((c) => c.state === "online") ? "ok" : "crit", label: "Cameras online", value: `${cams.filter((c) => c.state === "online").length}`, unit: `/ ${cams.length}`, foot: `Protect ${pr.version || ""}` }),
       kpi({ ico: "sensor", tone: open.length ? "warn" : "ok", label: "Sensors", value: `${open.length}`, unit: "open", foot: `${sensors.length} sensors in total` }),
       kpi({ ico: "battery", tone: lowBatt.length ? "warn" : "ok", label: "Low batteries", value: `${lowBatt.length}`, foot: "below 20%" }),
@@ -593,7 +616,7 @@ VIEW_FN.github = () => {
   const ext = (href, ...kids) => h("a", { href, target: "_blank", rel: "noopener noreferrer" }, ...kids);
   return [
     b,
-    h("div", { class: "grid g-kpi" },
+    kpiRow(
       kpi({ ico: "branch", label: "Repositories", value: `${repos.length}`, foot: `${repos.filter((r) => r.private).length} private` }),
       kpi({ ico: "shieldcheck", tone: passing === repos.filter((r) => r.ci).length ? "ok" : "warn", label: "CI passing", value: `${passing}`, unit: `/ ${repos.filter((r) => r.ci).length}`, foot: "default branch" }),
       kpi({ ico: "pr", tone: "teal", label: "Open pull requests", value: `${prs}`, foot: "across all repos" }),
@@ -634,7 +657,7 @@ VIEW_FN.network = () => {
   const on = uf.devices.filter((x) => x.state === "ONLINE").length;
   return [
     b,
-    h("div", { class: "grid g-kpi" },
+    kpiRow(
       kpi({ ico: "network", tone: on === uf.devices.length ? "ok" : "warn", label: "Devices online", value: `${on}`, unit: `/ ${uf.devices.length}`, foot: `Site ${uf.site || "default"}` }),
       kpi({ ico: "users", tone: "teal", label: "Clients", value: `${uf.clients}`, foot: "currently connected" }),
       kpi({ ico: "shield", label: "UniFi Network", value: uf.version || "–", foot: "application version" })),

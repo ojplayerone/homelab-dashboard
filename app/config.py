@@ -27,6 +27,7 @@ def _env_bool(name: str, default: bool) -> bool:
 class Settings:
     username: str = field(default_factory=lambda: os.environ.get("DASH_USERNAME", "").strip())
     password_hash: str = field(default_factory=lambda: os.environ.get("DASH_PASSWORD_HASH", "").strip())
+    display_name: str = field(default_factory=lambda: os.environ.get("DASH_DISPLAY_NAME", "").strip().strip('"'))
     totp_secret: str = field(default_factory=lambda: os.environ.get("DASH_TOTP_SECRET", "").strip())
     session_hours: float = field(default_factory=lambda: float(os.environ.get("DASH_SESSION_HOURS", "12")))
     cookie_secure: bool = field(default_factory=lambda: _env_bool("DASH_COOKIE_SECURE", True))

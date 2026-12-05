@@ -260,7 +260,7 @@ async def data(force: bool = False) -> dict:
     return {
         "site": lab.get("site_name") or ("Demo Lab" if settings.demo else "Home Lab"),
         "version": VERSION, "demo": settings.demo, "refresh": REFRESH, "generated": time.time(),
-        "user": settings.username,
+        "user": settings.display_name or settings.username,
         "sources": {k: {kk: vv for kk, vv in v.items() if kk != "checked"} for k, v in _cache.items()},
         "alerts": _alerts(),
     }
