@@ -170,3 +170,27 @@ def test_notes_read_only_folder_is_refused(client, tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "notes_dir", tmp_path / "missing")
     login(client)
     assert client.post("/api/notes", json={"title": "x", "content": ""}, headers=HDR).status_code == 409
+
+
+def test_github_repo_without_workflows():
+    """A repo with no Actions runs (e.g. a profile README repo) must not error."""
+    import asyncio
+
+    from app.connectors import github
+
+    async def fake_get_json(_c, path, **_params):
+        if path.endswith("/actions/runs"):
+            return {"total_count": 0, "workflow_runs": []}
+        if path.endswith("/pulls") or path.endswith("/dependabot/alerts"):
+            return []
+        if path.endswith("/releases/latest"):
+            raise github.ConnectorError("404")
+        return {"name": "profile", "html_url": "https://github.com/u/profile", "default_branch": "main"}
+
+    orig = github.get_json
+    github.get_json = fake_get_json
+    try:
+        out = asyncio.run(github._repo(None, "u/profile"))
+    finally:
+        github.get_json = orig
+    assert out["ci"] is None and out["release"] is None and out["open_prs"] == 0

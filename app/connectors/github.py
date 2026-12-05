@@ -26,7 +26,8 @@ async def _repo(c, full: str) -> dict:
         opt(f"/repos/{full}/pulls", state="open", per_page=50),
         opt(f"/repos/{full}/dependabot/alerts", state="open", per_page=100),
     )
-    run = (runs or {}).get("workflow_runs", [None])[0] if isinstance(runs, dict) else None
+    run_list = (runs or {}).get("workflow_runs") if isinstance(runs, dict) else None
+    run = run_list[0] if run_list else None  # repos without Actions return an empty list
     return {
         "name": meta.get("name"),
         "full_name": full,
