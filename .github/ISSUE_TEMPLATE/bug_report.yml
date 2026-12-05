@@ -1,0 +1,44 @@
+name: Bug report
+description: Something doesn't work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! **Remove IPs, hostnames, tokens and other private details** from anything you paste.
+        Security problems: use Security → Report a vulnerability instead.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Release tag or commit
+      placeholder: v1.0.0
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: [Login / auth, Proxmox, Backups (PBS), Containers (Portainer), Network (UniFi), Home Assistant, Pulse, Services, Notes, Install / Docker, Other]
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you expected and what you saw instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. ...
+        2. ...
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Output of `docker compose logs dashboard` (redacted).
+      render: text

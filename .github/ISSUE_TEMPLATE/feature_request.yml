@@ -1,0 +1,16 @@
+name: Feature request
+description: Suggest a new source, page or improvement
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What would you like to see?
+      description: Describe the problem or idea, and how you would use it.
+    validations:
+      required: true
+  - type: textarea
+    id: api
+    attributes:
+      label: Related API or docs
+      description: For a new integration, link the API documentation and the read-only permission it needs.

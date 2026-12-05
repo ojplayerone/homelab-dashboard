@@ -1,0 +1,98 @@
+"""Smoke tests: run the app in demo mode and check auth, security headers, data and notes."""
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+import pytest
+from argon2 import PasswordHasher
+
+PASSWORD = "test-password-123"
+NOTES = Path(__file__).parent / "fixtures" / "notes"
+
+os.environ.update({
+    "DASH_USERNAME": "tester",
+    "DASH_PASSWORD_HASH": PasswordHasher().hash(PASSWORD),
+    "DASH_DEMO": "true",
+    "DASH_COOKIE_SECURE": "false",
+    "DASH_CONFIG": str(Path(__file__).parent / "fixtures" / "missing.yaml"),
+    "DASH_NOTES_DIR": str(NOTES),
+})
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app import auth  # noqa: E402
+from app.main import app  # noqa: E402
+
+HDR = {"X-Requested-With": "homelab-dashboard"}
+
+
+@pytest.fixture()
+def client():
+    auth._failures.clear()
+    auth._locked_until.clear()
+    with TestClient(app) as c:
+        yield c
+
+
+def login(c, password=PASSWORD):
+    return c.post("/api/login", json={"username": "tester", "password": password}, headers=HDR)
+
+
+def test_redirects_to_login_when_signed_out(client):
+    r = client.get("/", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/login"
+    assert client.get("/api/data").status_code == 401
+
+
+def test_security_headers(client):
+    r = client.get("/login")
+    csp = r.headers["content-security-policy"]
+    assert "script-src 'self'" in csp and "unsafe-inline" not in csp
+    assert r.headers["x-frame-options"] == "DENY"
+    assert r.headers["cache-control"] == "no-store"
+
+
+def test_post_without_custom_header_is_rejected(client):
+    r = client.post("/api/login", json={"username": "tester", "password": PASSWORD})
+    assert r.status_code == 403
+
+
+def test_wrong_password_then_lockout(client):
+    for _ in range(auth.MAX_FAILURES):
+        assert login(client, "wrong").status_code == 401
+    assert login(client).status_code == 429
+
+
+def test_login_sets_strict_httponly_cookie(client):
+    r = login(client)
+    assert r.status_code == 200
+    cookie = r.headers["set-cookie"].lower()
+    assert "httponly" in cookie and "samesite=strict" in cookie
+
+
+def test_demo_data_after_login(client):
+    login(client)
+    d = client.get("/api/data").json()
+    assert d["demo"] is True
+    for src in ("proxmox", "pbs", "portainer", "homeassistant", "unifi", "pulse", "services"):
+        assert d["sources"][src]["ok"], src
+    assert isinstance(d["alerts"], list)
+
+
+def test_notes_render_without_raw_html_and_block_traversal(client):
+    login(client)
+    notes = client.get("/api/notes").json()["notes"]
+    assert [n["path"] for n in notes] == ["example.md"]
+    html = client.get("/api/notes/example.md").json()["html"]
+    assert "<script" not in html and "&lt;script&gt;" in html
+    assert client.get("/api/notes/../../app/main.py").status_code == 404
+    assert client.get("/api/notes/%2e%2e/%2e%2e/LICENSE").status_code == 404
+
+
+def test_logout(client):
+    login(client)
+    assert client.post("/api/logout", headers=HDR).status_code == 200
+    assert client.get("/api/data").status_code == 401

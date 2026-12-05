@@ -36,7 +36,7 @@ async def _one(inst: dict) -> dict:
 async def fetch(instances: list[dict]) -> dict:
     results = await asyncio.gather(*(_one(i) for i in instances), return_exceptions=True)
     out = []
-    for inst, res in zip(instances, results):
+    for inst, res in zip(instances, results, strict=True):
         if isinstance(res, Exception):
             out.append({"name": inst.get("name") or inst.get("url"), "url": inst.get("url"), "hosts": [],
                         "error": str(res) if isinstance(res, ConnectorError) else type(res).__name__})

@@ -1,0 +1,10 @@
+line-length = 120
+target-version = "py313"
+
+[lint]
+select = ["E", "F", "W", "I", "B", "UP", "S"]
+ignore = ["S101", "S104", "B008"]
+
+[lint.per-file-ignores]
+"tests/*" = ["S105", "S106"]
+"app/demo.py" = ["S311", "E501"]   # fake sample data, not security relevant

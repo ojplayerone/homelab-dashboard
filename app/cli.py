@@ -35,7 +35,7 @@ def totp_setup() -> None:
         buf = io.StringIO()
         qr.print_ascii(out=buf, invert=True)
         print(buf.getvalue())
-    except Exception:  # pragma: no cover - QR is a convenience only
+    except Exception:  # noqa: S110  # pragma: no cover - QR is a convenience only
         pass
     print("Scan the QR code above with your authenticator app (or enter the secret manually).")
     print("Then put this line in your .env file:\n")

@@ -1,5 +1,10 @@
 # Homelab Dashboard
 
+[![CI](https://github.com/ojplayerone/homelab-dashboard/actions/workflows/ci.yml/badge.svg)](https://github.com/ojplayerone/homelab-dashboard/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Python 3.13](https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white)
+![Docker](https://img.shields.io/badge/docker-compose-2496ED?logo=docker&logoColor=white)
+
 One self-hosted page for the whole lab: **Proxmox VE, Proxmox Backup Server, Portainer, UniFi, Home Assistant and Pulse**, plus service up/down checks and your own Markdown notes. Light and dark theme, login with optional 2FA, HTTPS only.
 
 | | |
@@ -134,8 +139,20 @@ See [`config/config.example.yaml`](config/config.example.yaml) and [`.env.exampl
 ## Develop
 
 ```bash
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
+ruff check .          # lint
+pytest -q             # smoke tests (demo mode)
+
+# run locally with sample data on http://127.0.0.1:8000
 DASH_DEMO=true DASH_COOKIE_SECURE=false DASH_USERNAME=dev \
 DASH_PASSWORD_HASH="$(python -c 'from argon2 import PasswordHasher;print(PasswordHasher().hash("dev-password-123"))')" \
 DASH_CONFIG=config/config.example.yaml DASH_NOTES_DIR=notes uvicorn app.main:app --reload
 ```
+
+CI runs lint, tests, a JavaScript syntax check, compose validation and a Docker build with a start-up check on every push and pull request.
+
+## Project files
+
+- [CHANGELOG.md](CHANGELOG.md): release history
+- [SECURITY.md](SECURITY.md): how to report a vulnerability
+- [LICENSE](LICENSE): MIT

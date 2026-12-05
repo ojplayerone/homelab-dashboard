@@ -4,8 +4,9 @@ import asyncio
 import logging
 import sys
 import time
+from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any, Awaitable, Callable
+from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
@@ -147,7 +148,7 @@ async def _run(name: str, fn: SourceFn) -> dict[str, Any]:
         return {"ok": True, "error": None, "data": data, "fetched": started}
     except ConnectorError as exc:
         err = str(exc)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         err = "timed out"
     except Exception as exc:  # never leak details such as headers
         log.exception("source %s failed", name)
@@ -164,7 +165,7 @@ async def _refresh(force: bool = False) -> None:
         if not stale:
             return
         results = await asyncio.gather(*(_run(n, f) for n, f in stale.items()))
-        for n, r in zip(stale, results):
+        for n, r in zip(stale, results, strict=True):
             r["checked"] = now
             _cache[n] = r
 
@@ -223,7 +224,8 @@ def _alerts() -> list[dict]:
             add("critical", "services", f"{s['name']} is down")
     pu = (_cache.get("pulse") or {}).get("data") or {}
     for a in pu.get("alerts", []):
-        add("critical" if a["level"] == "critical" else "warning", "pulse", f"{a['resource']}: {a['message']}".strip(": "))
+        level = "critical" if a["level"] == "critical" else "warning"
+        add(level, "pulse", f"{a['resource']}: {a['message']}".strip(": "))
     order = {"critical": 0, "warning": 1, "info": 2}
     out.sort(key=lambda a: order.get(a["level"], 3))
     return out
@@ -242,7 +244,11 @@ async def data(force: bool = False) -> dict:
 
 
 # ---------------------------------------------------------------- notes (markdown docs on the host)
-_md = MarkdownIt("commonmark", {"html": False, "linkify": False, "typographer": False}).enable("table").enable("strikethrough")
+_md = (
+    MarkdownIt("commonmark", {"html": False, "linkify": False, "typographer": False})
+    .enable("table")
+    .enable("strikethrough")
+)
 
 
 def _note_files() -> list[Path]:

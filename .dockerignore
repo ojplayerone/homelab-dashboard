@@ -8,3 +8,7 @@ deploy
 examples
 **/__pycache__
 *.md
+tests
+requirements-dev.txt
+ruff.toml
+.github
