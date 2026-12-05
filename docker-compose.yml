@@ -11,7 +11,7 @@ services:
       DASH_NOTES_DIR: /notes
     volumes:
       - ./config:/config:ro
-      - ./notes:/notes:ro
+      - ./notes:/notes                  # writable so notes can be created/edited in the dashboard
       - dash_data:/data                 # card layout (written by the app)
     read_only: true
     tmpfs:

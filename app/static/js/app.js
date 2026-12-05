@@ -1093,7 +1093,10 @@ VIEW_FN.updates = () => {
 async function loadNotes() {
   const r = await fetch(`/api/notes?q=${encodeURIComponent(state.q.notes)}`);
   if (r.status === 401) { location.replace("/login"); return; }
-  state.notes = (await r.json()).notes;
+  const data = await r.json();
+  state.notes = data.notes;
+  state.notesWritable = !!data.writable;
+  state.noteFolders = data.folders || [];
   if (!state.note && state.notes.length) await openNote(state.notes[0].path, false);
   render();
 }
@@ -1103,13 +1106,93 @@ async function openNote(path, rerender = true) {
   if (rerender) render();
 }
 
+const jsonHeaders = { "Content-Type": "application/json", "X-Requested-With": "homelab-dashboard" };
+
+function startNote(mode) {
+  state.noteEdit = mode === "new"
+    ? { mode, title: "", folder: "", content: "", tab: "write", error: "" }
+    : { mode, path: state.note.path, title: state.note.title, content: state.note.source || "", tab: "write", error: "" };
+  render();
+  setTimeout(() => $(mode === "new" ? "note-title" : "note-text")?.focus(), 0);
+}
+
+async function saveNote() {
+  const ed = state.noteEdit;
+  if (!ed || ed.saving) return;
+  ed.saving = true; ed.error = "";
+  try {
+    const r = ed.mode === "new"
+      ? await fetch("/api/notes", { method: "POST", headers: jsonHeaders, credentials: "same-origin",
+        body: JSON.stringify({ title: ed.title, folder: ed.folder, content: ed.content }) })
+      : await fetch(`/api/notes/${ed.path.split("/").map(encodeURIComponent).join("/")}`, { method: "PUT", headers: jsonHeaders,
+        credentials: "same-origin", body: JSON.stringify({ content: ed.content }) });
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) { ed.error = body.detail || `Save failed (HTTP ${r.status})`; ed.saving = false; render(); return; }
+    state.noteEdit = null;
+    state.notes = null;
+    await openNote(body.path, false);
+    await loadNotes();
+  } catch (e) {
+    ed.error = "Cannot reach the server."; ed.saving = false; render();
+  }
+}
+
+async function deleteNote() {
+  const path = state.note?.path;
+  if (!path) return;
+  const r = await fetch(`/api/notes/${path.split("/").map(encodeURIComponent).join("/")}`, { method: "DELETE", headers: jsonHeaders, credentials: "same-origin" });
+  if (!r.ok) { const b = await r.json().catch(() => ({})); state.noteError = b.detail || "Delete failed"; render(); return; }
+  state.confirmDelete = false; state.note = null; state.notes = null;
+  await loadNotes();
+}
+
+function noteEditor() {
+  const ed = state.noteEdit;
+  const text = h("textarea", { id: "note-text", class: "note-text", spellcheck: "true", placeholder: "Write in Markdown…  # Heading, **bold**, - list, | table |" });
+  text.value = ed.content;
+  text.addEventListener("input", () => { ed.content = text.value; });
+  text.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); saveNote(); }
+    if (e.key === "Tab") { e.preventDefault(); const s = text.selectionStart; text.setRangeText("  ", s, text.selectionEnd, "end"); ed.content = text.value; }
+  });
+  const preview = h("article", { class: "prose note-preview" });
+  if (ed.tab === "preview") {
+    fetch("/api/notes-preview", { method: "POST", headers: jsonHeaders, credentials: "same-origin", body: JSON.stringify({ content: ed.content }) })
+      .then((r) => r.json()).then((b) => { preview.innerHTML = b.html || ""; });
+  }
+  const title = h("input", { id: "note-title", class: "note-input", placeholder: "Title, e.g. UPS install", maxlength: "70", value: ed.title });
+  title.addEventListener("input", () => { ed.title = title.value; });
+  const folder = h("select", { class: "note-input" }, h("option", { value: "", text: "Top level" }),
+    (state.noteFolders || []).map((f) => h("option", { value: f, text: f })));
+  folder.value = ed.folder || "";
+  folder.addEventListener("change", () => { ed.folder = folder.value; });
+  const tab = (k, label) => h("button", { type: "button", class: ed.tab === k ? "on" : "", onclick: () => { ed.tab = k; render(); } }, label);
+  return h("div", { class: "card note-editor" },
+    h("div", { class: "row" }, h("b", { text: ed.mode === "new" ? "New note" : `Editing ${ed.path}` }), h("span", { class: "grow" }),
+      h("div", { class: "seg" }, tab("write", "Write"), tab("preview", "Preview"))),
+    ed.mode === "new" ? h("div", { class: "note-fields" }, title, folder) : null,
+    ed.tab === "write" ? text : preview,
+    ed.error ? h("div", { class: "form-error", text: ed.error }) : null,
+    h("div", { class: "row note-actions" },
+      h("span", { class: "tiny muted", text: "Markdown · Ctrl+S to save" }), h("span", { class: "grow" }),
+      h("button", { type: "button", class: "btn ghost", onclick: () => { state.noteEdit = null; render(); } }, "Cancel"),
+      h("button", { type: "button", class: "btn small", onclick: saveNote }, ed.saving ? "Saving…" : "Save")));
+}
+
 VIEW_FN.notes = () => {
   if (!state.notes) { loadNotes(); return [h("div", { class: "skel", style: { height: "300px" } })]; }
-  const list = h("div", { class: "card note-list" }, searchBox("notes", "Search notes…"),
-    state.notes.length ? state.notes.map((n) => h("button", { class: `note-item ${state.note?.path === n.path ? "active" : ""}`, onclick: () => openNote(n.path) },
+  const newBtn = h("button", { type: "button", class: "btn small", disabled: !state.notesWritable,
+    title: state.notesWritable ? "Create a note" : "The notes folder is read-only (see README → Notes)",
+    onclick: () => startNote("new") }, "+ New note");
+  const list = h("div", { class: "card note-list" },
+    h("div", { class: "row" }, searchBox("notes", "Search…"), newBtn),
+    state.notesWritable ? null : h("div", { class: "tiny muted", text: "Read-only: the dashboard can't write to the notes folder (see README → Notes)." }),
+    state.notes.length ? state.notes.map((n) => h("button", { class: `note-item ${state.note?.path === n.path ? "active" : ""}`,
+      onclick: () => { state.noteEdit = null; state.confirmDelete = false; openNote(n.path); } },
       h("div", { class: "t", text: n.title }), h("div", { class: "m", text: `${n.folder ? `${n.folder} · ` : ""}${ago(n.modified)}` }),
       (n.hits || []).map((x) => h("div", { class: "hit", text: x }))))
-      : h("div", { class: "empty" }, h("span", { text: "No notes found. Put .md files in the notes folder on the server." })));
+      : h("div", { class: "empty" }, h("span", { text: "No notes yet. Click “New note” to write the first one." })));
+  if (state.noteEdit) return [h("div", { class: "notes" }, list, noteEditor())];
   const body = h("div", { class: "card" });
   if (state.note) {
     const prose = h("article", { class: "prose" });
@@ -1124,9 +1207,18 @@ VIEW_FN.notes = () => {
         a.addEventListener("click", (ev) => { ev.preventDefault(); openNote(target); });
       }
     }
-    body.append(h("div", { class: "tiny muted", text: `${state.note.path} · updated ${ago(state.note.modified)}` }), prose);
+    const canEdit = state.notesWritable && state.note.writable;
+    const actions = h("div", { class: "row note-head" },
+      h("span", { class: "tiny muted", text: `${state.note.path} · updated ${ago(state.note.modified)}` }), h("span", { class: "grow" }),
+      canEdit ? h("button", { type: "button", class: "btn ghost small", onclick: () => startNote("edit") }, "Edit") : null,
+      canEdit && !state.confirmDelete ? h("button", { type: "button", class: "btn ghost small danger", onclick: () => { state.confirmDelete = true; render(); } }, "Delete") : null,
+      state.confirmDelete ? h("span", { class: "confirm" }, "Delete this note for good?",
+        h("button", { type: "button", class: "btn small danger-solid", onclick: deleteNote }, "Delete"),
+        h("button", { type: "button", class: "btn ghost small", onclick: () => { state.confirmDelete = false; render(); } }, "Keep")) : null);
+    body.append(...[actions, state.noteError ? h("div", { class: "form-error", text: state.noteError }) : null, prose].filter(Boolean));
+    state.noteError = "";
   } else {
-    body.append(h("div", { class: "empty" }, h("span", { text: "Pick a note on the left." })));
+    body.append(h("div", { class: "empty" }, h("span", { text: "Pick a note on the left, or create a new one." })));
   }
   return [h("div", { class: "notes" }, list, body)];
 };

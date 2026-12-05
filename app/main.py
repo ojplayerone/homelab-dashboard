@@ -55,7 +55,7 @@ async def headers_and_auth(request: Request, call_next: Callable[[Request], Awai
             resp: Response = JSONResponse({"detail": "not authenticated"}, status_code=401)
         else:
             resp = RedirectResponse("/login", status_code=303)
-    elif request.method == "POST" and request.headers.get("x-requested-with") != "homelab-dashboard":
+    elif request.method in ("POST", "PUT", "DELETE") and request.headers.get("x-requested-with") != "homelab-dashboard":
         # Custom header = cross-site requests need a CORS preflight, which we never allow.
         resp = JSONResponse({"detail": "missing request header"}, status_code=403)
     else:
@@ -463,12 +463,13 @@ def _title(p: Path) -> str:
 
 @app.get("/api/notes")
 async def notes_list(q: str = "") -> dict:
+    root_ok = settings.notes_dir.is_dir() and os.access(settings.notes_dir, os.W_OK)
     root = settings.notes_dir
     items = []
     q = q.strip().lower()[:100]
     for p in _note_files():
         rel = str(p.relative_to(root))
-        item = {"path": rel, "title": _title(p), "folder": str(p.parent.relative_to(root)).replace(".", ""),
+        item = {"path": rel, "title": _title(p), "folder": "" if p.parent == root else str(p.parent.relative_to(root)),
                 "modified": p.stat().st_mtime}
         if q:
             text = p.read_text(encoding="utf-8", errors="replace")
@@ -477,14 +478,93 @@ async def notes_list(q: str = "") -> dict:
                 continue
             item["hits"] = [h[:160] for h in hits[:3]]
         items.append(item)
-    return {"notes": items}
+    folders = sorted({i["folder"] for i in items if i["folder"]})
+    return {"notes": items, "writable": root_ok, "folders": folders}
+
+
+# ---- create / edit / delete notes from the dashboard
+MAX_NOTE = 1_000_000
+_NAME_OK = re.compile(r"^[\w .()&+,'-]{1,80}$")
+
+
+class NoteBody(BaseModel):
+    content: str
+    title: str = ""
+    folder: str = ""
+
+
+def _notes_writable() -> None:
+    root = settings.notes_dir
+    if not root.is_dir() or not os.access(root, os.W_OK):
+        raise HTTPException(409, "The notes folder is read-only for the dashboard. See README → Notes.")
+
+
+def _safe_parts(folder: str) -> list[str]:
+    parts = [p for p in folder.replace("\\", "/").split("/") if p]
+    if len(parts) > 2 or any(p in (".", "..") or p.startswith(".") or not _NAME_OK.match(p) for p in parts):
+        raise HTTPException(400, "Invalid folder name")
+    return parts
+
+
+def _slug(title: str) -> str:
+    slug = re.sub(r"[^\w\- ]+", "", title).strip().replace(" ", "-")
+    slug = re.sub(r"-{2,}", "-", slug).strip("-")[:70]
+    if not slug:
+        raise HTTPException(400, "Give the note a title")
+    return slug
+
+
+def _write_note(target: Path, content: str) -> None:
+    if len(content.encode("utf-8")) > MAX_NOTE:
+        raise HTTPException(413, "Note is larger than 1 MB")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(f".{target.name}.tmp")
+    tmp.write_text(content, encoding="utf-8")
+    tmp.replace(target)
+
+
+@app.post("/api/notes")
+async def note_create(body: NoteBody) -> dict:
+    _notes_writable()
+    root = settings.notes_dir.resolve()
+    parts = _safe_parts(body.folder)
+    target = root.joinpath(*parts, f"{_slug(body.title)}.md")
+    if target.exists():
+        raise HTTPException(409, "A note with that name already exists in this folder")
+    content = body.content if body.content.lstrip().startswith("# ") else f"# {body.title.strip()}\n\n{body.content}"
+    _write_note(target, content)
+    return {"path": str(target.relative_to(root))}
+
+
+@app.put("/api/notes/{name:path}")
+async def note_update(name: str, body: NoteBody) -> dict:
+    _notes_writable()
+    target = _note_path(name)
+    _write_note(target, body.content)
+    return {"path": name}
+
+
+@app.delete("/api/notes/{name:path}")
+async def note_delete(name: str) -> dict:
+    _notes_writable()
+    target = _note_path(name)
+    target.unlink()
+    return {"ok": True}
+
+
+@app.post("/api/notes-preview")
+async def note_preview(body: NoteBody) -> dict:
+    if len(body.content) > MAX_NOTE:
+        raise HTTPException(413, "Too large")
+    return {"html": _md.render(body.content)}
 
 
 @app.get("/api/notes/{name:path}")
 async def note(name: str) -> dict:
     p = _note_path(name)
     text = p.read_text(encoding="utf-8", errors="replace")
-    return {"path": name, "title": _title(p), "html": _md.render(text), "modified": p.stat().st_mtime}
+    return {"path": name, "title": _title(p), "html": _md.render(text), "source": text,
+            "modified": p.stat().st_mtime, "writable": os.access(p, os.W_OK)}
 
 
 # ---------------------------------------------------------------- pages

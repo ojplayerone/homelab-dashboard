@@ -137,3 +137,36 @@ def test_updates_are_collected(client):
     sources = {u["source"] for u in ups}
     assert {"proxmox", "unifi", "portainer", "docker", "homeassistant", "github"} <= sources
     assert all(u["help"] for u in ups)
+
+
+def test_notes_create_edit_delete(client, tmp_path, monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "notes_dir", tmp_path)
+    (tmp_path / "runbooks").mkdir()
+    login(client)
+    new = {"title": "UPS install", "folder": "runbooks", "content": "Plug it in."}
+    r = client.post("/api/notes", json=new, headers=HDR)
+    assert r.status_code == 200 and r.json()["path"] == "runbooks/UPS-install.md"
+    assert (tmp_path / "runbooks" / "UPS-install.md").read_text().startswith("# UPS install")
+    assert client.post("/api/notes", json={"title": "UPS install", "folder": "runbooks", "content": ""},
+                       headers=HDR).status_code == 409
+    bad = {"title": "x", "folder": "../../etc", "content": ""}
+    assert client.post("/api/notes", json=bad, headers=HDR).status_code == 400
+    assert client.post("/api/notes", json={"title": "!!!", "content": ""}, headers=HDR).status_code == 400
+    r = client.put("/api/notes/runbooks/UPS-install.md", json={"content": "# UPS\n\nDone."}, headers=HDR)
+    assert r.status_code == 200 and "Done." in (tmp_path / "runbooks" / "UPS-install.md").read_text()
+    assert client.put("/api/notes/runbooks/UPS-install.md", json={"content": "x"}).status_code == 403
+    assert client.put("/api/notes/../outside.md", json={"content": "x"}, headers=HDR).status_code == 404
+    listing = client.get("/api/notes").json()
+    assert listing["writable"] and "runbooks" in listing["folders"]
+    assert client.delete("/api/notes/runbooks/UPS-install.md", headers=HDR).status_code == 200
+    assert not (tmp_path / "runbooks" / "UPS-install.md").exists()
+
+
+def test_notes_read_only_folder_is_refused(client, tmp_path, monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "notes_dir", tmp_path / "missing")
+    login(client)
+    assert client.post("/api/notes", json={"title": "x", "content": ""}, headers=HDR).status_code == 409

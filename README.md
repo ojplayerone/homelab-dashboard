@@ -129,7 +129,13 @@ The name top-left is `site_name` in `config/config.yaml`.
 
 ## Notes
 
-Put Markdown files in `notes/` (subfolders allowed, up to 2 levels). They show under **Notes** with full-text search. Relative links between notes (`runbooks/updates.md`) work. Raw HTML in Markdown is not rendered.
+Put Markdown files in `notes/` (subfolders allowed, up to 2 levels), or use **+ New note**, **Edit** and **Delete** on the Notes page. Notes have full-text search, a Markdown preview, and relative links between notes (`runbooks/updates.md`) work. Raw HTML in Markdown is not rendered.
+
+The app runs as user `10001`, so give it write access to the folder once (otherwise Notes stays read-only):
+```bash
+sudo chown -R 10001:10001 /opt/homelab-dashboard/notes
+```
+Afterwards edit notes in the dashboard, or on the server with `sudo nano`. Back up `notes/` with the rest.
 
 ## Update
 
