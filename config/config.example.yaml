@@ -9,6 +9,7 @@ proxmox:
   url: https://192.168.1.11:8006          # any node; consider listing the one that is up most
   token: ${PROXMOX_TOKEN}
   verify_tls: false                       # Proxmox uses a self-signed cert by default
+  hide_storage: []                        # storage IDs to leave out, e.g. [local, local-lvm]
 
 pbs:
   url: https://192.168.1.60:8007

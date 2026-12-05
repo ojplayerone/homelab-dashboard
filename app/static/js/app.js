@@ -259,7 +259,8 @@ function balance(el) {
   const width = ($("content")?.clientWidth || window.innerWidth) - 56;
   const maxCols = Math.max(1, Math.floor((width + 16) / (TILE_MIN + 16)));
   const rows = Math.ceil(n / maxCols);
-  const cols = Math.ceil(n / rows);
+  // At least 4 columns (when they fit), so 2-3 tiles don't stretch across the whole page.
+  const cols = Math.max(Math.ceil(n / rows), Math.min(maxCols, 4));
   el.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
 }
 let resizeTimer;

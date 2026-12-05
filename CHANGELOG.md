@@ -18,6 +18,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - "Home" renamed to "Home Assistant". The guest table moved from the Proxmox page to the new VMs page.
 - Tile rows are balanced (e.g. 4 + 4 instead of 7 + 1) and adapt to the window width.
 - Correct singular/plural wording in tile footers.
+- Short tile rows no longer stretch across the whole page (at least 4 columns when they fit).
+- `proxmox.hide_storage` option to leave unused storages (e.g. `local`, `local-lvm`) out of the Proxmox page, Drive page and alerts.
 - Python dependencies and GitHub Actions updated (Dependabot).
 
 ## [1.0.0] - 2026-12-05

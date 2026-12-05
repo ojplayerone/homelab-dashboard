@@ -31,6 +31,7 @@ async def fetch(cfg: dict) -> dict:
 
         repl_lists = await asyncio.gather(*(node_repl(n) for n in nodes_online))
 
+    hidden = set(cfg.get("hide_storage") or [])
     nodes, guests, storage = [], [], []
     for r in resources:
         t = r.get("type")
@@ -51,7 +52,7 @@ async def fetch(cfg: dict) -> dict:
                 "uptime": r.get("uptime", 0), "hastate": r.get("hastate"),
                 "template": bool(r.get("template")),
             })
-        elif t == "storage":
+        elif t == "storage" and r.get("storage") not in hidden:
             storage.append({
                 "storage": r.get("storage"), "node": r.get("node"), "status": r.get("status"),
                 "disk": r.get("disk", 0), "maxdisk": r.get("maxdisk", 0),
