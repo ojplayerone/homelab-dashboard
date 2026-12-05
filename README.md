@@ -5,7 +5,7 @@
 ![Python 3.13](https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white)
 ![Docker](https://img.shields.io/badge/docker-compose-2496ED?logo=docker&logoColor=white)
 
-One self-hosted page for the whole lab: **Proxmox VE, Proxmox Backup Server, Portainer, UniFi Network & Protect, Home Assistant, GitHub and Pulse**, plus service up/down checks and your own Markdown notes. Light and dark theme, login with optional 2FA, HTTPS only.
+One self-hosted page for the whole lab: **Proxmox VE, Proxmox Backup Server, Portainer, UniFi Network & Protect, Home Assistant and GitHub**, plus service up/down checks and your own Markdown notes. Light and dark theme, login with optional 2FA, HTTPS only.
 
 | | |
 |---|---|
@@ -82,7 +82,6 @@ Open `https://<DASH_HOST>:8443`. Until you trust the local CA, the browser will 
 | **Home Assistant** | Settings → People → Users: add non-admin `dashboard` user (local only). Log in as it → Profile → Security → Long-lived access token | non-admin |
 | **UniFi Network + Protect** | Settings → Integrations → Create New API Key. One key covers both. | ⚠️ UniFi keys carry the rights of the admin who made them; the dashboard only reads. Keep the key in `.env` only and revoke it there if needed |
 | **GitHub** | Settings → Developer settings → Fine-grained tokens. Only select your repos. Repository permissions, all **Read-only**: Metadata, Contents, Actions, Pull requests, Dependabot alerts | read-only |
-| **Pulse** | Settings → Security → API token | read |
 
 The token formats go in `.env`:
 - Proxmox: `user@realm!tokenid=secret`
@@ -166,7 +165,6 @@ See [`config/config.example.yaml`](config/config.example.yaml) and [`.env.exampl
 - restarting or unhealthy containers
 - offline UniFi devices
 - services that are down
-- Pulse alerts
 
 ## Develop
 

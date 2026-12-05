@@ -19,7 +19,7 @@ body:
     id: area
     attributes:
       label: Area
-      options: [Login / auth, Proxmox, Backups (PBS), Containers (Portainer), Network (UniFi), Home Assistant, Pulse, Services, Notes, Install / Docker, Other]
+      options: [Login / auth, Proxmox, Backups (PBS), Containers (Portainer), Network (UniFi), Home Assistant, GitHub, Services, Notes, Install / Docker, Other]
     validations:
       required: true
   - type: textarea

@@ -5,6 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased] - planned 1.1.0 (released after testing on a real lab)
 
+### Removed
+- **Pulse** connector, config section and alert source. Proxmox data comes straight from the Proxmox API, so Pulse added nothing the dashboard needs.
+
 ### Added
 - **UniFi → Network** details: per-device CPU, RAM, uptime, firmware (with update flag), uplink and traffic; switch port map with speed and PoE; AP radios with channel, width and retry rate; networks (VLANs), Wi-Fi networks and a searchable client list.
 - **UniFi → Protect** details: camera snapshots (proxied through the dashboard and cached, only for known camera IDs), smart and audio detection, climate readings, signal strength, lights, chimes and sirens; alerts for sounding sirens, leaks, tampering and alarm breaches.

@@ -207,11 +207,6 @@ def github() -> dict:
     ]}
 
 
-def pulse() -> dict:
-    return {"status": "ok", "version": "6.8.0", "alert_error": None,
-            "alerts": [{"level": "warning", "resource": "nas-backups", "message": "Storage usage above 80% forecast in 30 days"}]}
-
-
 def services() -> dict:
     rows = [
         ("Proxmox", "https://192.168.1.11:8006", "Infrastructure", "server"),
@@ -221,7 +216,6 @@ def services() -> dict:
         ("Home Assistant", "http://192.168.1.20:8123", "Home", "home"),
         ("Immich", "http://192.168.1.50:2283", "Media", "image"),
         ("Jellyfin", "http://192.168.1.50:8096", "Media", "play"),
-        ("Pulse", "http://192.168.1.62:7655", "Monitoring", "activity"),
         ("Beszel", "http://192.168.1.79:8090", "Monitoring", "chart"),
         ("Guacamole", "http://192.168.1.82:8080/guacamole", "Access", "terminal"),
     ]
@@ -245,5 +239,5 @@ def portainer_updates() -> dict:
 
 
 SOURCES = {"proxmox": proxmox, "pbs": pbs, "portainer": portainer, "homeassistant": homeassistant,
-           "unifi": unifi, "protect": protect, "github": github, "pulse": pulse, "services": services,
+           "unifi": unifi, "protect": protect, "github": github, "services": services,
            "pve_updates": pve_updates, "portainer_updates": portainer_updates}

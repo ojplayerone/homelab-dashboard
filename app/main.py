@@ -19,7 +19,7 @@ from pydantic import BaseModel
 
 from . import auth, demo
 from .config import load_lab_config, settings
-from .connectors import github, homeassistant, pbs, portainer, protect, proxmox, pulse, services, unifi
+from .connectors import github, homeassistant, pbs, portainer, protect, proxmox, services, unifi
 from .connectors.base import ConnectorError
 
 log = logging.getLogger("homelab-dashboard")
@@ -139,8 +139,6 @@ def _sources() -> dict[str, SourceFn]:
         s["protect"] = lambda: protect.fetch(pcfg)
     if lab.get("github"):
         s["github"] = lambda: github.fetch(lab["github"])
-    if lab.get("pulse"):
-        s["pulse"] = lambda: pulse.fetch(lab["pulse"])
     if lab.get("services"):
         s["services"] = lambda: services.fetch(lab["services"])
     return s
@@ -270,10 +268,6 @@ def _alerts() -> list[dict]:
             add("warning", "github", f"{r['name']}: CI failing on the default branch")
         if r.get("dependabot_alerts"):
             add("warning", "github", f"{r['name']}: {r['dependabot_alerts']} open Dependabot alert(s)")
-    pu = (_cache.get("pulse") or {}).get("data") or {}
-    for a in pu.get("alerts", []):
-        level = "critical" if a["level"] == "critical" else "warning"
-        add(level, "pulse", f"{a['resource']}: {a['message']}".strip(": "))
     order = {"critical": 0, "warning": 1, "info": 2}
     out.sort(key=lambda a: order.get(a["level"], 3))
     return out

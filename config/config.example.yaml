@@ -52,11 +52,6 @@ github:                                   # Repo page: CI, releases, PRs, Depend
   repos: []                               # e.g. [you/homelab-dashboard]; empty = all your own repos
   refresh_seconds: 300
 
-pulse:
-  url: http://192.168.1.62:7655
-  token: ${PULSE_TOKEN}
-  # alerts_path: /api/alerts/active       # change if your Pulse version uses another path
-
 services:                                 # tiles on the Services page + up/down checks
   - { name: Proxmox, url: "https://192.168.1.11:8006", group: Infrastructure, icon: server }
   - { name: Backup Server, url: "https://192.168.1.60:8007", group: Infrastructure, icon: archive }
@@ -65,7 +60,6 @@ services:                                 # tiles on the Services page + up/down
   - { name: Home Assistant, url: "http://192.168.1.20:8123", group: Home, icon: home }
   - { name: Immich, url: "http://192.168.1.50:2283", group: Media, icon: image }
   - { name: Jellyfin, url: "http://192.168.1.50:8096", group: Media, icon: play }
-  - { name: Pulse, url: "http://192.168.1.62:7655", group: Monitoring, icon: activity }
   # check: false     -> show the tile without an up/down check
   # check_url: ...   -> check a different URL than the one the tile opens
   # icons: server archive box network home globe image play activity chart terminal shield disk wifi router book
