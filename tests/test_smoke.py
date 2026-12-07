@@ -233,3 +233,22 @@ def test_profile(client, tmp_path, monkeypatch):
     assert client.post("/api/profile", json={"name": "<script>", "logo": "sunset"}, headers=HDR).status_code == 400
     assert client.post("/api/profile", json={"name": "x", "logo": "nope"}, headers=HDR).status_code == 400
     main._profile.clear()
+
+
+def test_redirect_is_an_error():
+    """A moved resource (e.g. renamed GitHub repo) must show an error, not empty data."""
+    import asyncio
+
+    import httpx
+
+    from app.connectors import base
+
+    def handler(request):
+        return httpx.Response(301, json={"message": "Moved Permanently"}, headers={"Location": "https://x/new"})
+
+    async def run():
+        async with httpx.AsyncClient(base_url="https://x", transport=httpx.MockTransport(handler)) as c:
+            await base.get_json(c, "/repos/a/old")
+
+    with pytest.raises(base.ConnectorError, match="moved"):
+        asyncio.run(run())

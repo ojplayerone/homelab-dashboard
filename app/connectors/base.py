@@ -32,6 +32,10 @@ async def get_json(c: httpx.AsyncClient, path: str, **params) -> object:
         raise ConnectorError(f"{type(exc).__name__} calling {path}") from None
     if r.status_code in (401, 403):
         raise ConnectorError(f"HTTP {r.status_code} on {path}: check the token and its permissions")
+    if 300 <= r.status_code < 400:
+        # Redirects are not followed (tokens must never be sent to another place). A moved
+        # resource, e.g. a renamed GitHub repository, has to be updated in config.yaml.
+        raise ConnectorError(f"HTTP {r.status_code} on {path}: moved, update the name or URL in config.yaml")
     if r.status_code >= 400:
         raise ConnectorError(f"HTTP {r.status_code} on {path}")
     try:

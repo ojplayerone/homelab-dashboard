@@ -5,6 +5,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.2.2] - 2026-12-07
+
+### Fixed
+- A source that answers with a redirect (for example a renamed GitHub repository) now shows an error telling you to update `config.yaml`, instead of an empty card. Redirects are still never followed, so tokens are only sent to the configured address.
+
 ## [1.2.1] - 2026-12-07
 
 ### Changed
@@ -91,7 +96,8 @@ Tested on a real lab: 3-node Proxmox VE cluster, PBS, two Portainer CE instances
 - Demo mode with generic sample data.
 - Dependabot for pip, Docker and GitHub Actions; CI with lint, tests and Docker build.
 
-[Unreleased]: https://github.com/ojplayerone/labsight/compare/v1.2.1...HEAD
+[Unreleased]: https://github.com/ojplayerone/labsight/compare/v1.2.2...HEAD
+[1.2.2]: https://github.com/ojplayerone/labsight/compare/v1.2.1...v1.2.2
 [1.2.1]: https://github.com/ojplayerone/labsight/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/ojplayerone/labsight/compare/v1.1.1...v1.2.0
 [1.1.1]: https://github.com/ojplayerone/labsight/compare/v1.1.0...v1.1.1
