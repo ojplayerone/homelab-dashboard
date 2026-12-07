@@ -12,7 +12,7 @@ body:
     attributes:
       label: Version
       description: Release tag or commit
-      placeholder: v1.0.0
+      placeholder: v1.1.0
     validations:
       required: true
   - type: dropdown

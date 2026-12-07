@@ -3,7 +3,11 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased] - planned 1.1.0 (released after testing on a real lab)
+## [Unreleased]
+
+## [1.1.0] - 2026-12-07
+
+Tested on a real lab: 3-node Proxmox VE cluster, PBS, two Portainer CE instances, UniFi Network + Protect and GitHub.
 
 ### Removed
 - **Pulse** connector, config section and alert source. Proxmox data comes straight from the Proxmox API, so Pulse added nothing the dashboard needs.
@@ -38,6 +42,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - `proxmox.hide_storage` option to leave unused storages (e.g. `local`, `local-lvm`) out of the Proxmox page, Drive page and alerts.
 - Python dependencies and GitHub Actions updated (Dependabot).
 
+### Fixed
+- Repositories without any GitHub Actions runs no longer show an error.
+- PoE indicator only on powered ports; readable Protect detection labels; Wi-Fi networks show the real network name.
+- Pages render correctly under the strict Content Security Policy (no inline styles).
+
+### Security
+- Idle sign-out (see Added). PBS needs only `DatastoreAudit` on `/datastore` plus `Audit` on `/` (no propagation) to list package updates; Portainer CE uses a standard user whose stacks are shared with it.
+
 ## [1.0.0] - 2026-12-05
 
 ### Added
@@ -53,5 +65,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Demo mode with generic sample data.
 - Dependabot for pip, Docker and GitHub Actions; CI with lint, tests and Docker build.
 
-[Unreleased]: https://github.com/ojplayerone/homelab-dashboard/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/ojplayerone/homelab-dashboard/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/ojplayerone/homelab-dashboard/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/ojplayerone/homelab-dashboard/releases/tag/v1.0.0
