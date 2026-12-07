@@ -26,7 +26,7 @@ log = logging.getLogger("labsight")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
 STATIC = Path(__file__).parent / "static"
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 
 problems = settings.validate()
 if problems:
@@ -400,8 +400,8 @@ async def set_layout(body: LayoutBody) -> dict:
 
 # ---------------------------------------------------------------- profile (display name + logo colours)
 PROFILE_FILE = DATA_DIR / "profile.json"
-LOGOS = ("unifi-proxmox", "classic", "emerald", "aurora", "sunset", "berry", "midnight")
-DEFAULT_LOGO = "unifi-proxmox"
+LOGOS = ("auto", "aurora", "midnight", "unifi-proxmox", "classic", "emerald", "sunset", "berry")
+DEFAULT_LOGO = "auto"  # Aurora in the light theme, Midnight in the dark theme
 _NAME_RE = re.compile(r"^[^\x00-\x1f<>]{0,40}$")
 
 

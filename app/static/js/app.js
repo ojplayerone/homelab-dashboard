@@ -107,7 +107,7 @@ function buildChrome() {
 }
 
 /* ============================================================ profile */
-const LOGO_NAMES = { "unifi-proxmox": "UniFi × Proxmox", classic: "Classic", emerald: "Emerald", aurora: "Aurora",
+const LOGO_NAMES = { auto: "Auto", "unifi-proxmox": "UniFi × Proxmox", classic: "Classic", emerald: "Emerald", aurora: "Aurora",
   sunset: "Sunset", berry: "Berry", midnight: "Midnight" };
 
 function applyLogo(logo) {
@@ -138,7 +138,7 @@ async function toggleProfile() {
   const nameIn = h("input", { type: "text", id: "profile-name", maxlength: "40", value: p.name || "", placeholder: "e.g. Oj", autocomplete: "off" });
   const msg = h("span", { class: "msg" });
   const opts = p.logos.map((id) => {
-    const b = h("button", { type: "button", class: `logo-opt ${id === logo ? "on" : ""}`, title: LOGO_NAMES[id] || id, "data-logo": id },
+    const b = h("button", { type: "button", class: `logo-opt ${id === logo ? "on" : ""}`, title: id === "auto" ? "Aurora in light theme, Midnight in dark theme" : (LOGO_NAMES[id] || id), "data-logo": id },
       h("span", { class: "brand-mark" }, icon("logo")), h("span", { text: LOGO_NAMES[id] || id }));
     b.addEventListener("click", () => {
       logo = id;

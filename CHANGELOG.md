@@ -5,6 +5,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-07
+
+### Changed
+- New default logo style **Auto**: Aurora in the light theme, Midnight in the dark theme. It follows the theme switch. All other styles can still be picked in the Profile.
+
 ## [1.2.0] - 2026-12-07
 
 ### Changed
@@ -86,7 +91,8 @@ Tested on a real lab: 3-node Proxmox VE cluster, PBS, two Portainer CE instances
 - Demo mode with generic sample data.
 - Dependabot for pip, Docker and GitHub Actions; CI with lint, tests and Docker build.
 
-[Unreleased]: https://github.com/ojplayerone/labsight/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/ojplayerone/labsight/compare/v1.2.1...HEAD
+[1.2.1]: https://github.com/ojplayerone/labsight/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/ojplayerone/labsight/compare/v1.1.1...v1.2.0
 [1.1.1]: https://github.com/ojplayerone/labsight/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/ojplayerone/labsight/compare/v1.0.0...v1.1.0

@@ -85,14 +85,16 @@ svg.i { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-widt
   border-right: 1px solid var(--border);
 }
 .brand { display: flex; align-items: center; gap: 11px; padding: 6px 8px 18px; }
-/* Logo colour styles: chosen in the profile, stored server-side, cached in localStorage (theme.js). */
-:root, [data-logo="unifi-proxmox"] { --logo-a: #0a7cff; --logo-b: #0047c2; --logo-ink: #ffffff; --logo-top: #ff8a1f; --logo-top-fill: rgba(255, 138, 31, .35); }
+/* Logo colour styles: chosen in the profile, stored server-side, cached in localStorage (theme.js).
+   "auto" (default) = Aurora in the light theme, Midnight in the dark theme. */
+:root, [data-logo="auto"], [data-logo="aurora"] { --logo-a: #7c3aed; --logo-b: #0891b2; --logo-ink: #ffffff; --logo-top: #a5f3fc; --logo-top-fill: rgba(165, 243, 252, .3); }
+[data-theme="dark"]:not([data-logo]), [data-theme="dark"][data-logo="auto"], [data-theme="dark"] [data-logo="auto"],
+[data-logo="midnight"] { --logo-a: #1e293b; --logo-b: #0b1120; --logo-ink: #93c5fd; --logo-top: #fbbf24; --logo-top-fill: rgba(251, 191, 36, .3); }
+[data-logo="unifi-proxmox"] { --logo-a: #0a7cff; --logo-b: #0047c2; --logo-ink: #ffffff; --logo-top: #ff8a1f; --logo-top-fill: rgba(255, 138, 31, .35); }
 [data-logo="classic"]  { --logo-a: var(--accent); --logo-b: var(--accent-2); --logo-ink: #ffffff; --logo-top: #ffffff; --logo-top-fill: transparent; }
 [data-logo="emerald"]  { --logo-a: #10b981; --logo-b: #047857; --logo-ink: #ffffff; --logo-top: #d1fae5; --logo-top-fill: rgba(209, 250, 229, .3); }
-[data-logo="aurora"]   { --logo-a: #7c3aed; --logo-b: #0891b2; --logo-ink: #ffffff; --logo-top: #a5f3fc; --logo-top-fill: rgba(165, 243, 252, .3); }
 [data-logo="sunset"]   { --logo-a: #f59e0b; --logo-b: #e11d48; --logo-ink: #ffffff; --logo-top: #fff7d6; --logo-top-fill: rgba(255, 247, 214, .35); }
 [data-logo="berry"]    { --logo-a: #db2777; --logo-b: #6d28d9; --logo-ink: #ffffff; --logo-top: #fbcfe8; --logo-top-fill: rgba(251, 207, 232, .3); }
-[data-logo="midnight"] { --logo-a: #1e293b; --logo-b: #0b1120; --logo-ink: #93c5fd; --logo-top: #fbbf24; --logo-top-fill: rgba(251, 191, 36, .3); }
 .brand-mark {
   width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center; color: var(--logo-ink);
   background: linear-gradient(135deg, var(--logo-a) 0%, var(--logo-b) 100%); box-shadow: 0 6px 18px color-mix(in srgb, var(--logo-a) 35%, transparent);
