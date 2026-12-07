@@ -1,4 +1,4 @@
-/* Homelab Dashboard — no external fonts or CDNs (strict CSP). */
+/* Labsight — no external fonts or CDNs (strict CSP). */
 :root {
   --font: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --mono: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Menlo, Consolas, monospace;
@@ -85,11 +85,22 @@ svg.i { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-widt
   border-right: 1px solid var(--border);
 }
 .brand { display: flex; align-items: center; gap: 11px; padding: 6px 8px 18px; }
+/* Logo colour styles: chosen in the profile, stored server-side, cached in localStorage (theme.js). */
+:root, [data-logo="unifi-proxmox"] { --logo-a: #0a7cff; --logo-b: #0047c2; --logo-ink: #ffffff; --logo-top: #ff8a1f; --logo-top-fill: rgba(255, 138, 31, .35); }
+[data-logo="classic"]  { --logo-a: var(--accent); --logo-b: var(--accent-2); --logo-ink: #ffffff; --logo-top: #ffffff; --logo-top-fill: transparent; }
+[data-logo="emerald"]  { --logo-a: #10b981; --logo-b: #047857; --logo-ink: #ffffff; --logo-top: #d1fae5; --logo-top-fill: rgba(209, 250, 229, .3); }
+[data-logo="aurora"]   { --logo-a: #7c3aed; --logo-b: #0891b2; --logo-ink: #ffffff; --logo-top: #a5f3fc; --logo-top-fill: rgba(165, 243, 252, .3); }
+[data-logo="sunset"]   { --logo-a: #f59e0b; --logo-b: #e11d48; --logo-ink: #ffffff; --logo-top: #fff7d6; --logo-top-fill: rgba(255, 247, 214, .35); }
+[data-logo="berry"]    { --logo-a: #db2777; --logo-b: #6d28d9; --logo-ink: #ffffff; --logo-top: #fbcfe8; --logo-top-fill: rgba(251, 207, 232, .3); }
+[data-logo="midnight"] { --logo-a: #1e293b; --logo-b: #0b1120; --logo-ink: #93c5fd; --logo-top: #fbbf24; --logo-top-fill: rgba(251, 191, 36, .3); }
 .brand-mark {
-  width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center; color: #fff;
-  background: linear-gradient(135deg, var(--accent) 0%, var(--accent-2) 100%); box-shadow: 0 6px 18px color-mix(in srgb, var(--accent) 35%, transparent);
+  width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center; color: var(--logo-ink);
+  background: linear-gradient(135deg, var(--logo-a) 0%, var(--logo-b) 100%); box-shadow: 0 6px 18px color-mix(in srgb, var(--logo-a) 35%, transparent);
+  border: 1px solid color-mix(in srgb, #fff 10%, transparent);
 }
 .brand-mark svg.i { width: 20px; height: 20px; stroke-width: 2.1; }
+.brand-mark .lg-base { stroke: var(--logo-ink); }
+.brand-mark .lg-top { stroke: var(--logo-top); fill: var(--logo-top-fill); }
 .brand-name { font-weight: 700; font-size: 15px; letter-spacing: -.01em; }
 .brand-sub { font-size: 11.5px; color: var(--muted); }
 .nav { display: flex; flex-direction: column; gap: 2px; }
@@ -126,6 +137,8 @@ svg.i { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-widt
 @keyframes spin { to { transform: rotate(360deg); } }
 .user-chip { display: flex; align-items: center; gap: 9px; padding: 4px 6px 4px 4px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); }
 .avatar { width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center; font-weight: 700; font-size: 12px; color: #fff; background: linear-gradient(135deg, var(--accent), var(--accent-2)); }
+.user-chip .avatar { background: linear-gradient(135deg, var(--logo-a), var(--logo-b)); color: var(--logo-ink); border: 0; cursor: pointer; font: inherit; font-weight: 700; font-size: 12px; }
+.user-chip .avatar:hover { filter: brightness(1.1); }
 .user-chip button { border: 0; background: none; cursor: pointer; color: var(--muted); display: grid; place-items: center; padding: 4px; border-radius: 7px; }
 .user-chip button:hover { color: var(--crit); background: var(--crit-soft); }
 
@@ -532,3 +545,20 @@ details.pkgs td, details.pkgs th { padding: 6px 10px; }
 .idle-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 1000; display: flex; align-items: center; gap: 14px;
   padding: 12px 14px 12px 18px; border-radius: 14px; background: var(--surface); color: var(--text); border: 1px solid var(--warn);
   box-shadow: 0 12px 32px rgba(0, 0, 0, .35); font-size: 13.5px; font-weight: 550; max-width: calc(100vw - 32px); }
+
+/* profile panel */
+.profile-pop { position: fixed; top: 64px; right: 20px; z-index: 900; width: 320px; max-width: calc(100vw - 24px); padding: 18px; border-radius: 16px;
+  background: var(--surface); border: 1px solid var(--border-strong); box-shadow: 0 18px 48px rgba(0, 0, 0, .28); }
+.profile-pop h3 { margin: 0 0 4px; font-size: 15px; }
+.profile-pop .hint { margin: 0 0 14px; font-size: 12px; color: var(--muted); }
+.profile-pop label { display: block; font-size: 12px; font-weight: 650; color: var(--text-2); margin: 10px 0 6px; }
+.profile-pop input[type=text] { width: 100%; height: 38px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--text); font: inherit; }
+.logo-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.logo-opt { display: grid; justify-items: center; gap: 5px; padding: 8px 4px; border-radius: 12px; border: 1px solid var(--border); background: none; cursor: pointer; color: var(--text-2); font: inherit; font-size: 10.5px; }
+.logo-opt:hover { border-color: var(--border-strong); }
+.logo-opt.on { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
+.logo-opt .brand-mark { width: 32px; height: 32px; border-radius: 10px; box-shadow: none; }
+.logo-opt .brand-mark svg.i { width: 17px; height: 17px; }
+.profile-pop .row-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
+.profile-pop .msg { font-size: 12px; color: var(--muted); margin-right: auto; align-self: center; }
+.profile-pop input[type=text]:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: transparent; }

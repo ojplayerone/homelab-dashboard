@@ -80,7 +80,7 @@ def portainer() -> dict:
                 ct("immich_postgres", "ghcr.io/immich-app/postgres:16", "immich", []),
                 ct("immich_redis", "valkey/valkey:8", "immich", []),
                 ct("jellyfin", "jellyfin/jellyfin:latest", "jellyfin", [8096]),
-                ct("homelab-dashboard", "homelab-dashboard:latest", "dashboard", []),
+                ct("labsight", "ghcr.io/example/labsight:latest", "labsight", []),
                 ct("caddy", "caddy:2", "dashboard", [8443]),
                 ct("portainer", "portainer/portainer-ce:2.45.4", None, [9443]),
             ]}]},
@@ -190,12 +190,12 @@ def protect() -> dict:
 def github() -> dict:
     now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 3600 * 5))
     return {"repos": [
-        {"name": "homelab-dashboard", "full_name": "example/homelab-dashboard",
-         "url": "https://github.com/example/homelab-dashboard",
+        {"name": "labsight", "full_name": "example/labsight",
+         "url": "https://github.com/example/labsight",
          "description": "Self-hosted homelab dashboard", "private": False, "language": "Python", "stars": 12,
-         "pushed_at": now, "release": {"tag": "v1.1.0", "url": "https://github.com/example/homelab-dashboard",
+         "pushed_at": now, "release": {"tag": "v1.1.0", "url": "https://github.com/example/labsight",
                                        "published": now},
-         "ci": {"status": "completed", "conclusion": "success", "url": "https://github.com/example/homelab-dashboard",
+         "ci": {"status": "completed", "conclusion": "success", "url": "https://github.com/example/labsight",
                 "name": "CI", "when": now}, "open_prs": 1, "dependabot_alerts": 0,
          "dependency_prs": [{"title": "Bump uvicorn from 0.55.0 to 0.56.0", "url": "https://github.com/example", "number": 12}]},
         {"name": "proxmox-rolling-update", "full_name": "example/proxmox-rolling-update",

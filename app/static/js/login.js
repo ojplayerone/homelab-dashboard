@@ -7,7 +7,7 @@ function setThemeIcon() {
   $("theme-btn").replaceChildren(icon(dark ? "sun" : "moon"));
 }
 
-$("brand-mark").append(icon("layers"));
+$("brand-mark").append(icon("logo"));
 $("lock-note").append(icon("lock"), document.createTextNode(" Encrypted connection"));
 setThemeIcon();
 $("theme-btn").addEventListener("click", () => {
@@ -34,6 +34,10 @@ fetch("/api/login-info").then((r) => r.json()).then((info) => {
   if (info.otp) $("otp-field").classList.remove("hidden");
   if (info.site) { $("site-name").textContent = info.site; document.title = `Sign in · ${info.site}`; }
   if (info.demo) $("demo-note").textContent = "Demo data";
+  if (info.logo) {
+    document.documentElement.setAttribute("data-logo", info.logo);
+    try { localStorage.setItem("hd-logo", info.logo); } catch (e) { /* ignore */ }
+  }
 }).catch(() => {});
 
 $("login-form").addEventListener("submit", async (ev) => {

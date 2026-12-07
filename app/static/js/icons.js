@@ -1,5 +1,6 @@
 // Small hand-drawn icon set (24x24, stroke based). icon("server") -> <svg>.
 const P = {
+  logo: '<path class="lg-base" d="m2 17 10 5 10-5M2 12l10 5 10-5"/><path class="lg-top" d="m12 2 10 5-10 5L2 7l10-5Z"/>',
   overview: '<rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/>',
   server: '<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01M11 7.5h6M11 16.5h6"/>',
   archive: '<rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4"/>',

@@ -2,20 +2,20 @@
 # Differences from docker-compose.yml:
 #  - uses the ready-made image from GitHub Container Registry (no build in Portainer)
 #  - secrets come from Portainer's "Environment variables" section, which Portainer writes to stack.env
-#  - host folders are absolute paths under /opt/homelab-dashboard (see README > Install with Portainer)
-name: homelab-dashboard
+#  - host folders are absolute paths under /opt/labsight (see README > Install with Portainer)
+name: labsight
 
 services:
   dashboard:
-    image: ghcr.io/ojplayerone/homelab-dashboard:${DASH_VERSION:-latest}
+    image: ghcr.io/ojplayerone/labsight:${DASH_VERSION:-latest}
     restart: unless-stopped
     env_file: stack.env
     environment:
       DASH_CONFIG: /config/config.yaml
       DASH_NOTES_DIR: /notes
     volumes:
-      - /opt/homelab-dashboard/config:/config:ro
-      - /opt/homelab-dashboard/notes:/notes
+      - /opt/labsight/config:/config:ro
+      - /opt/labsight/notes:/notes
       - dash_data:/data
     read_only: true
     tmpfs:
@@ -36,7 +36,7 @@ services:
       DASH_HOST: ${DASH_HOST:?set DASH_HOST in the stack environment variables}
       DASH_ALLOWED_NETS: ${DASH_ALLOWED_NETS:-private_ranges}
     volumes:
-      - /opt/homelab-dashboard/deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - /opt/labsight/deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
     cap_drop: [ALL]

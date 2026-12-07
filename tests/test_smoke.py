@@ -213,3 +213,23 @@ def test_idle_timeout(client, monkeypatch):
     monkeypatch.setattr(auth.time, "time", lambda: start + 2 * s["idle_seconds"])
     assert client.get("/api/data").status_code == 401          # idle too long: signed out
     assert client.get("/api/session").status_code == 401
+
+
+def test_profile(client, tmp_path, monkeypatch):
+    from app import main
+
+    monkeypatch.setattr(main, "PROFILE_FILE", tmp_path / "profile.json")
+    monkeypatch.setattr(main, "DATA_DIR", tmp_path)
+    login(client)
+    p = client.get("/api/profile").json()
+    assert p["logo"] in p["logos"] and "unifi-proxmox" in p["logos"]
+    r = client.post("/api/profile", json={"name": "Oj", "logo": "sunset"}, headers=HDR)
+    assert r.status_code == 200 and r.json()["saved"] is True
+    d = client.get("/api/data").json()
+    assert d["user"] == "Oj" and d["logo"] == "sunset"
+    assert (tmp_path / "profile.json").exists()
+    assert client.get("/api/login-info").json()["logo"] == "sunset"   # logo only; the name is not public
+    assert "Oj" not in client.get("/api/login-info").text
+    assert client.post("/api/profile", json={"name": "<script>", "logo": "sunset"}, headers=HDR).status_code == 400
+    assert client.post("/api/profile", json={"name": "x", "logo": "nope"}, headers=HDR).status_code == 400
+    main._profile.clear()

@@ -22,11 +22,11 @@ from .config import load_lab_config, settings
 from .connectors import github, homeassistant, pbs, portainer, protect, proxmox, services, unifi
 from .connectors.base import ConnectorError
 
-log = logging.getLogger("homelab-dashboard")
+log = logging.getLogger("labsight")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
 STATIC = Path(__file__).parent / "static"
-VERSION = "1.1.1"
+VERSION = "1.2.0"
 
 problems = settings.validate()
 if problems:
@@ -37,7 +37,7 @@ if problems:
 lab = load_lab_config(settings.config_path)
 REFRESH = max(10, int(lab.get("refresh_seconds", 30)))
 
-app = FastAPI(title="Homelab Dashboard", docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="Labsight", docs_url=None, redoc_url=None, openapi_url=None)
 
 
 # ---------------------------------------------------------------- security headers
@@ -125,7 +125,8 @@ async def session_activity(request: Request) -> dict:
 
 @app.get("/api/login-info")
 async def login_info() -> dict:
-    return {"otp": bool(settings.totp_secret), "site": lab.get("site_name") or "Home Lab", "demo": settings.demo}
+    return {"otp": bool(settings.totp_secret), "site": lab.get("site_name") or "Home Lab", "demo": settings.demo,
+            "logo": _profile.get("logo") or DEFAULT_LOGO, "version": VERSION}
 
 
 # ---------------------------------------------------------------- data hub
@@ -342,7 +343,8 @@ async def data(force: bool = False) -> dict:
     return {
         "site": lab.get("site_name") or ("Demo Lab" if settings.demo else "Home Lab"),
         "version": VERSION, "demo": settings.demo, "refresh": REFRESH, "generated": time.time(),
-        "user": settings.display_name or settings.username,
+        "user": _profile.get("name") or settings.display_name,
+        "logo": _profile.get("logo") or DEFAULT_LOGO,
         "sources": {k: {kk: vv for kk, vv in v.items() if kk != "checked"} for k, v in _cache.items()},
         "alerts": _alerts(),
         "updates": _updates(),
@@ -394,6 +396,61 @@ async def set_layout(body: LayoutBody) -> dict:
     except OSError:
         saved = False  # read-only or missing volume: layout lives until restart
     return {"ok": True, "saved": saved}
+
+
+# ---------------------------------------------------------------- profile (display name + logo colours)
+PROFILE_FILE = DATA_DIR / "profile.json"
+LOGOS = ("unifi-proxmox", "classic", "emerald", "aurora", "sunset", "berry", "midnight")
+DEFAULT_LOGO = "unifi-proxmox"
+_NAME_RE = re.compile(r"^[^\x00-\x1f<>]{0,40}$")
+
+
+def _load_profile() -> dict:
+    try:
+        data = json.loads(PROFILE_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    out = {}
+    if isinstance(data.get("name"), str) and _NAME_RE.match(data["name"]):
+        out["name"] = data["name"].strip()
+    if data.get("logo") in LOGOS:
+        out["logo"] = data["logo"]
+    return out
+
+
+_profile: dict = _load_profile()
+
+
+class ProfileBody(BaseModel):
+    name: str = ""
+    logo: str = DEFAULT_LOGO
+
+
+@app.get("/api/profile")
+async def get_profile() -> dict:
+    return {"name": _profile.get("name") or settings.display_name, "logo": _profile.get("logo") or DEFAULT_LOGO,
+            "logos": list(LOGOS)}
+
+
+@app.post("/api/profile")
+async def set_profile(body: ProfileBody) -> dict:
+    name = body.name.strip()
+    if not _NAME_RE.match(name):
+        raise HTTPException(400, "Name: up to 40 characters, no < or >.")
+    if body.logo not in LOGOS:
+        raise HTTPException(400, "Unknown logo style.")
+    _profile.update({"name": name, "logo": body.logo})
+    saved = True
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = PROFILE_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(_profile, indent=1), encoding="utf-8")
+        tmp.replace(PROFILE_FILE)
+    except OSError:
+        saved = False  # read-only or missing volume: kept until restart
+    return {"ok": True, "saved": saved, "name": name or settings.display_name, "logo": body.logo}
 
 
 # ---------------------------------------------------------------- Protect camera snapshots (proxied, cached)

@@ -49,7 +49,7 @@ protect: {}                               # UniFi Protect: reuses the unifi url 
 
 github:                                   # Repo page: CI, releases, PRs, Dependabot alerts
   token: ${GITHUB_TOKEN}
-  repos: []                               # e.g. [you/homelab-dashboard]; empty = all your own repos
+  repos: []                               # e.g. [you/labsight]; empty = all your own repos
   refresh_seconds: 300
 
 services:                                 # tiles on the Services page + up/down checks

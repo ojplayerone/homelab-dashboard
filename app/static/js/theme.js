@@ -6,4 +6,7 @@
     t = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
   }
   document.documentElement.setAttribute("data-theme", t);
+  var l = null;
+  try { l = localStorage.getItem("hd-logo"); } catch (e) { /* storage blocked */ }
+  if (l && /^[a-z-]{1,20}$/.test(l)) document.documentElement.setAttribute("data-logo", l);
 })();

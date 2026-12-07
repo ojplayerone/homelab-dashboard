@@ -1,6 +1,8 @@
-# Homelab Dashboard
+# Labsight
 
-[![CI](https://github.com/ojplayerone/homelab-dashboard/actions/workflows/ci.yml/badge.svg)](https://github.com/ojplayerone/homelab-dashboard/actions/workflows/ci.yml)
+**Sight of your whole homelab on one secure page.**
+
+[![CI](https://github.com/ojplayerone/labsight/actions/workflows/ci.yml/badge.svg)](https://github.com/ojplayerone/labsight/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Python 3.13](https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white)
 ![Docker](https://img.shields.io/badge/docker-compose-2496ED?logo=docker&logoColor=white)
@@ -47,7 +49,7 @@ _Screenshots use the built-in demo data (`DASH_DEMO=true`)._
 
 ## Install
 
-Two ways, same app. Both use the ready-made image from GitHub Container Registry (`ghcr.io/ojplayerone/homelab-dashboard`, amd64 + arm64), so nothing is built on your host. Your settings and secrets stay in files on the host and never go into the image or into git.
+Two ways, same app. Both use the ready-made image from GitHub Container Registry (`ghcr.io/ojplayerone/labsight`, amd64 + arm64), so nothing is built on your host. Your settings and secrets stay in files on the host and never go into the image or into git.
 
 ### Option A: Docker Compose (recommended)
 
@@ -55,9 +57,9 @@ On a Docker host, e.g. an Ubuntu VM:
 
 ```bash
 # 1. Get the files
-sudo mkdir -p /opt/homelab-dashboard && sudo chown $USER: /opt/homelab-dashboard
-git clone https://github.com/ojplayerone/homelab-dashboard.git /opt/homelab-dashboard
-cd /opt/homelab-dashboard
+sudo mkdir -p /opt/labsight && sudo chown $USER: /opt/labsight
+git clone https://github.com/ojplayerone/labsight.git /opt/labsight
+cd /opt/labsight
 
 # 2. Create your private files (ignored by git)
 cp .env.example .env && chmod 600 .env
@@ -88,25 +90,25 @@ Portainer runs the stack from this repository with [`compose.portainer.yml`](com
 **1. On the Docker host, create the folders and files:**
 
 ```bash
-sudo mkdir -p /opt/homelab-dashboard/config /opt/homelab-dashboard/notes /opt/homelab-dashboard/deploy
-cd /opt/homelab-dashboard
-BASE=https://raw.githubusercontent.com/ojplayerone/homelab-dashboard/main
+sudo mkdir -p /opt/labsight/config /opt/labsight/notes /opt/labsight/deploy
+cd /opt/labsight
+BASE=https://raw.githubusercontent.com/ojplayerone/labsight/main
 sudo curl -fsSL -o deploy/Caddyfile      $BASE/deploy/Caddyfile
 sudo curl -fsSL -o config/config.yaml    $BASE/config/config.example.yaml
 sudo chown 10001:10001 notes
 
 # Password hash (and optional 2FA secret), printed ready for Portainer:
-docker run --rm -it ghcr.io/ojplayerone/homelab-dashboard:latest python -m app.cli hash-password
-docker run --rm -it ghcr.io/ojplayerone/homelab-dashboard:latest python -m app.cli totp-setup
+docker run --rm -it ghcr.io/ojplayerone/labsight:latest python -m app.cli hash-password
+docker run --rm -it ghcr.io/ojplayerone/labsight:latest python -m app.cli totp-setup
 ```
 
-Edit `config/config.yaml` for your lab (`sudo nano /opt/homelab-dashboard/config/config.yaml`).
+Edit `config/config.yaml` for your lab (`sudo nano /opt/labsight/config/config.yaml`).
 
-**2. In Portainer:** *Stacks → Add stack*, name it `homelab-dashboard`, choose **Repository**:
+**2. In Portainer:** *Stacks → Add stack*, name it `labsight`, choose **Repository**:
 
 | Field | Value |
 |---|---|
-| Repository URL | `https://github.com/ojplayerone/homelab-dashboard` |
+| Repository URL | `https://github.com/ojplayerone/labsight` |
 | Repository reference | `refs/heads/main` (or a release tag such as `refs/tags/v1.1.1`) |
 | Compose path | `compose.portainer.yml` |
 | Authentication | off (public repository) |
@@ -190,14 +192,14 @@ Put Markdown files in `notes/` (subfolders allowed, up to 2 levels), or use **+ 
 
 The app runs as user `10001`, so give it write access to the folder once (otherwise Notes stays read-only):
 ```bash
-sudo chown -R 10001:10001 /opt/homelab-dashboard/notes
+sudo chown -R 10001:10001 /opt/labsight/notes
 ```
 Afterwards edit notes in the dashboard, or on the server with `sudo nano`. Back up `notes/` with the rest.
 
 ## Update
 
 ```bash
-cd /opt/homelab-dashboard
+cd /opt/labsight
 git pull                    # new compose file, examples and docs
 docker compose pull         # new image (or: docker compose up -d --build to build it yourself)
 docker compose up -d
@@ -205,15 +207,27 @@ docker image prune -f
 ```
 **Pin a version:** set `DASH_VERSION=1.1.1` in `.env` to stay on a release until you change it.
 
-**Rollback:** set `DASH_VERSION` to the previous release (see [Releases](https://github.com/ojplayerone/homelab-dashboard/releases)) and run `docker compose up -d`. If you build locally: `git checkout <previous-tag>` → `docker compose up -d --build`.
+**Rollback:** set `DASH_VERSION` to the previous release (see [Releases](https://github.com/ojplayerone/labsight/releases)) and run `docker compose up -d`. If you build locally: `git checkout <previous-tag>` → `docker compose up -d --build`.
 
 With Portainer: open the stack and click **Pull and redeploy**.
+
+### Upgrading from `homelab-dashboard` (before 1.2.0)
+
+The project was renamed to **Labsight** in 1.2.0. Existing installs keep working; to keep your current volumes (HTTPS certificates, local CA, card layout and profile), tell Compose to keep the old project name **before** you update:
+
+```bash
+cd /opt/homelab-dashboard
+echo 'COMPOSE_PROJECT_NAME=homelab-dashboard' >> .env
+git pull && docker compose pull && docker compose up -d
+```
+
+Without that line Compose would start a new `labsight` project with empty volumes (a new CA that devices don't trust yet, default layout). Your `.env`, `config/` and `notes/` are not affected either way. GitHub redirects the old repository URL, but you can point git at the new one: `git remote set-url origin https://github.com/ojplayerone/labsight.git` (or your SSH alias).
 
 ## Backup
 
 Back up `.env`, `config/`, `notes/` and the `caddy_data` volume:
 ```bash
-docker run --rm -v homelab-dashboard_caddy_data:/d -v "$PWD":/b alpine tar czf /b/caddy_data.tgz -C /d .
+docker run --rm -v labsight_caddy_data:/d -v "$PWD":/b alpine tar czf /b/caddy_data.tgz -C /d .
 ```
 The code itself is in git.
 

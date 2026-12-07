@@ -30,7 +30,7 @@ def hash_password() -> None:
 
 def totp_setup() -> None:
     secret = pyotp.random_base32()
-    uri = pyotp.TOTP(secret).provisioning_uri(name="owner", issuer_name="Homelab Dashboard")
+    uri = pyotp.TOTP(secret).provisioning_uri(name="owner", issuer_name="Labsight")
     try:
         import qrcode
 

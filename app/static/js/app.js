@@ -85,7 +85,8 @@ const state = {
 
 /* ============================================================ chrome */
 function buildChrome() {
-  $("brand-mark").append(icon("layers"));
+  $("brand-mark").append(icon("logo"));
+  $("avatar").addEventListener("click", toggleProfile);
   $("refresh-btn").append(icon("refresh"));
   $("edit-btn").append(icon("move"));
   $("edit-btn").addEventListener("click", () => setEditing(!state.editing));
@@ -103,6 +104,82 @@ function buildChrome() {
     location.replace("/login");
   });
   window.addEventListener("hashchange", route);
+}
+
+/* ============================================================ profile */
+const LOGO_NAMES = { "unifi-proxmox": "UniFi × Proxmox", classic: "Classic", emerald: "Emerald", aurora: "Aurora",
+  sunset: "Sunset", berry: "Berry", midnight: "Midnight" };
+
+function applyLogo(logo) {
+  if (!logo) return;
+  document.documentElement.setAttribute("data-logo", logo);
+  try { localStorage.setItem("hd-logo", logo); } catch (e) { /* ignore */ }
+}
+
+function closeProfile() {
+  document.querySelector(".profile-pop")?.remove();
+  document.removeEventListener("keydown", profileKeys);
+  document.removeEventListener("pointerdown", profileOutside, true);
+}
+function profileKeys(e) { if (e.key === "Escape") closeProfile(); }
+function profileOutside(e) {
+  const pop = document.querySelector(".profile-pop");
+  if (pop && !pop.contains(e.target) && e.target !== $("avatar")) closeProfile();
+}
+
+async function toggleProfile() {
+  if (document.querySelector(".profile-pop")) { closeProfile(); return; }
+  const r = await fetch("/api/profile", { credentials: "same-origin" });
+  if (r.status === 401) { location.replace(`/login?reason=${signOutReason()}`); return; }
+  if (!r.ok) return;
+  const p = await r.json();
+  const startLogo = p.logo;
+  let logo = p.logo;
+  const nameIn = h("input", { type: "text", id: "profile-name", maxlength: "40", value: p.name || "", placeholder: "e.g. Oj", autocomplete: "off" });
+  const msg = h("span", { class: "msg" });
+  const opts = p.logos.map((id) => {
+    const b = h("button", { type: "button", class: `logo-opt ${id === logo ? "on" : ""}`, title: LOGO_NAMES[id] || id, "data-logo": id },
+      h("span", { class: "brand-mark" }, icon("logo")), h("span", { text: LOGO_NAMES[id] || id }));
+    b.addEventListener("click", () => {
+      logo = id;
+      document.documentElement.setAttribute("data-logo", id); // live preview
+      opts.forEach((o) => o.classList.toggle("on", o === b));
+    });
+    return b;
+  });
+  const cancel = h("button", { type: "button", class: "btn small ghost", text: "Cancel" });
+  cancel.addEventListener("click", () => { document.documentElement.setAttribute("data-logo", startLogo); closeProfile(); });
+  const save = h("button", { type: "button", class: "btn small", text: "Save" });
+  save.addEventListener("click", async () => {
+    save.disabled = true;
+    msg.textContent = "";
+    try {
+      const res = await fetch("/api/profile", { method: "POST", credentials: "same-origin", headers: jsonHeaders,
+        body: JSON.stringify({ name: nameIn.value.trim(), logo }) });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) { msg.textContent = body.detail || "Could not save."; return; }
+      applyLogo(body.logo);
+      if (state.data) { state.data.user = body.name; state.data.logo = body.logo; }
+      $("avatar").textContent = (body.name || "·").slice(0, 1).toUpperCase();
+      closeProfile();
+      render();
+    } catch (e) {
+      msg.textContent = "Cannot reach the server.";
+    } finally {
+      save.disabled = false;
+    }
+  });
+  const pop = h("div", { class: "profile-pop", role: "dialog", "aria-label": "Profile" },
+    h("h3", { text: "Profile" }),
+    h("p", { class: "hint", text: "Shown in the greeting and the avatar. Saved on the server, so every device sees the same." }),
+    h("label", { for: "profile-name", text: "Name" }), nameIn,
+    h("label", { text: "Logo colours" }), h("div", { class: "logo-grid" }, ...opts),
+    h("div", { class: "row-actions" }, msg, cancel, save));
+  document.body.append(pop);
+  nameIn.focus();
+  nameIn.addEventListener("keydown", (e) => { if (e.key === "Enter") save.click(); });
+  document.addEventListener("keydown", profileKeys);
+  document.addEventListener("pointerdown", profileOutside, true);
 }
 
 function setThemeIcon() {
@@ -187,8 +264,9 @@ async function load(force = false) {
     $("site-name").textContent = state.data.site;
     $("crumb").textContent = state.data.site;
     document.title = state.data.site;
-    $("avatar").textContent = (state.data.user || "?").slice(0, 1).toUpperCase();
-    $("sidebar-foot").textContent = `v${state.data.version} · refresh ${state.data.refresh}s`;
+    $("avatar").textContent = (state.data.user || "·").slice(0, 1).toUpperCase();
+    applyLogo(state.data.logo);
+    $("sidebar-foot").textContent = `Labsight v${state.data.version} · refresh ${state.data.refresh}s`;
     renderNav();
     if (state.view !== "notes" || !state.notes) render();
   } catch (e) {
@@ -409,8 +487,6 @@ const VIEW_FN = {};
 VIEW_FN.overview = () => {
   const d = state.data, px = src("proxmox"), pb = src("pbs"), pt = src("portainer"), uf = src("unifi"), ha = src("homeassistant"), sv = src("services");
   const crit = d.alerts.filter((a) => a.level === "critical").length, warn = d.alerts.length - crit;
-  const hr = new Date().getHours();
-  const greet = hr < 5 ? "Good night" : hr < 12 ? "Good morning" : hr < 18 ? "Good afternoon" : "Good evening";
   const healthCls = crit ? "crit" : warn ? "warn" : "ok";
   const healthTxt = crit ? `${crit} critical, ${warn} warning${warn === 1 ? "" : "s"}` : warn ? `${warn} warning${warn === 1 ? "" : "s"}` : "All systems operational";
 
@@ -474,7 +550,7 @@ VIEW_FN.overview = () => {
 
   return [
     h("div", { class: "hero" },
-      h("div", {}, h("h2", { text: `${greet}${name ? `, ${name}` : ""}` }), h("p", { text: `Here's how ${d.site} is doing right now.` })),
+      h("div", {}, h("h2", { text: name ? `Welcome back, ${name}` : "Welcome back" }), h("p", { text: `Here's how ${d.site} is doing right now.` })),
       h("span", { class: "spacer" }),
       h("a", { class: `health ${healthCls}`, href: "#alerts", title: "Open Alerts" }, icon(crit ? "octagon" : warn ? "alert" : "shieldcheck"), healthTxt)),
     kpiRow(tiles),

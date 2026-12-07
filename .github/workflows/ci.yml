@@ -67,16 +67,16 @@ jobs:
           context: .
           push: false
           load: true
-          tags: homelab-dashboard:ci
+          tags: labsight:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
       - name: Container starts and answers /healthz
         run: |
-          HASH=$(docker run --rm homelab-dashboard:ci python -c "from argon2 import PasswordHasher; print(PasswordHasher().hash('ci-password-123'))")
+          HASH=$(docker run --rm labsight:ci python -c "from argon2 import PasswordHasher; print(PasswordHasher().hash('ci-password-123'))")
           docker run -d --name dash --read-only --tmpfs /tmp --cap-drop ALL \
             -e DASH_USERNAME=ci -e DASH_PASSWORD_HASH="$HASH" -e DASH_DEMO=true \
-            -p 8000:8000 homelab-dashboard:ci
+            -p 8000:8000 labsight:ci
           for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8000/healthz && exit 0; sleep 1; done
           docker logs dash
           exit 1

@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-07
+
+### Changed
+- **Renamed to Labsight.** Repository `ojplayerone/labsight`, image `ghcr.io/ojplayerone/labsight`, Compose project `labsight`. GitHub redirects the old URLs. Existing installs: add `COMPOSE_PROJECT_NAME=homelab-dashboard` to `.env` before updating to keep your volumes (see README › Upgrading).
+- The Overview greets you with **Welcome back, <name>**.
+- New logo: two-tone layers mark, default colours UniFi blue with a Proxmox-orange top layer.
+
+### Added
+- **Profile** (click the avatar, top right): your display name for the greeting and avatar, and the logo colours (UniFi × Proxmox, Classic, Emerald, Aurora, Sunset, Berry, Midnight) with a live preview. Saved on the server in the `dash_data` volume, so every device shows the same. `DASH_DISPLAY_NAME` is still used until you set a name.
+
 ## [1.1.1] - 2026-12-07
 
 ### Added
@@ -76,7 +86,8 @@ Tested on a real lab: 3-node Proxmox VE cluster, PBS, two Portainer CE instances
 - Demo mode with generic sample data.
 - Dependabot for pip, Docker and GitHub Actions; CI with lint, tests and Docker build.
 
-[Unreleased]: https://github.com/ojplayerone/homelab-dashboard/compare/v1.1.1...HEAD
-[1.1.1]: https://github.com/ojplayerone/homelab-dashboard/compare/v1.1.0...v1.1.1
-[1.1.0]: https://github.com/ojplayerone/homelab-dashboard/compare/v1.0.0...v1.1.0
-[1.0.0]: https://github.com/ojplayerone/homelab-dashboard/releases/tag/v1.0.0
+[Unreleased]: https://github.com/ojplayerone/labsight/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/ojplayerone/labsight/compare/v1.1.1...v1.2.0
+[1.1.1]: https://github.com/ojplayerone/labsight/compare/v1.1.0...v1.1.1
+[1.1.0]: https://github.com/ojplayerone/labsight/compare/v1.0.0...v1.1.0
+[1.0.0]: https://github.com/ojplayerone/labsight/releases/tag/v1.0.0

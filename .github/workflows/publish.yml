@@ -1,7 +1,7 @@
 name: Publish image
 
 # Builds the image for amd64 + arm64 and pushes it to GitHub Container Registry
-# (ghcr.io/<owner>/homelab-dashboard) when a release is published.
+# (ghcr.io/<owner>/labsight) when a release is published.
 # Tags: 1.2.3, 1.2 and latest. Nothing secret goes into the image: the app
 # reads .env and config.yaml from the host at runtime.
 
@@ -46,14 +46,14 @@ jobs:
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository_owner }}/homelab-dashboard
+          images: ghcr.io/${{ github.repository_owner }}/labsight
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest,enable=${{ github.event_name == 'release' && !github.event.release.prerelease }}
             type=sha,format=short,enable=${{ github.event_name == 'workflow_dispatch' }}
           labels: |
-            org.opencontainers.image.title=homelab-dashboard
+            org.opencontainers.image.title=Labsight
             org.opencontainers.image.description=Self-hosted homelab dashboard (Proxmox, PBS, Portainer, UniFi, Home Assistant, GitHub)
             org.opencontainers.image.licenses=MIT
 
@@ -72,6 +72,6 @@ jobs:
       - name: Attest build provenance
         uses: actions/attest-build-provenance@v2
         with:
-          subject-name: ghcr.io/${{ github.repository_owner }}/homelab-dashboard
+          subject-name: ghcr.io/${{ github.repository_owner }}/labsight
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true

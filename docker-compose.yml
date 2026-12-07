@@ -1,10 +1,10 @@
-name: homelab-dashboard
+name: labsight
 
 services:
   dashboard:
     # Ready-made image from GitHub Container Registry (docker compose pull),
     # or build it yourself from this folder (docker compose up -d --build).
-    image: ghcr.io/ojplayerone/homelab-dashboard:${DASH_VERSION:-latest}
+    image: ghcr.io/ojplayerone/labsight:${DASH_VERSION:-latest}
     build: .
     restart: unless-stopped
     env_file: .env                     # secrets live here, on the host only (chmod 600)
