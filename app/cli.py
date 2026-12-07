@@ -20,8 +20,12 @@ def hash_password() -> None:
         sys.exit("Use at least 12 characters.")
     if pw != getpass.getpass("Repeat password: "):
         sys.exit("Passwords do not match.")
+    hashed = _hash(pw)
     print("\nPut this line in your .env file (single quotes matter, the hash contains $):\n")
-    print(f"DASH_PASSWORD_HASH='{_hash(pw)}'")
+    print(f"DASH_PASSWORD_HASH='{hashed}'")
+    print("\nInstalling with Portainer instead? Use this value for the DASH_PASSWORD_HASH")
+    print("environment variable (every $ doubled, so Docker Compose keeps it as it is):\n")
+    print(hashed.replace("$", "$$"))
 
 
 def totp_setup() -> None:

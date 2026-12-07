@@ -26,7 +26,7 @@ log = logging.getLogger("homelab-dashboard")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
 STATIC = Path(__file__).parent / "static"
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 
 problems = settings.validate()
 if problems:

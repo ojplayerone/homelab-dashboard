@@ -5,6 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-07
+
+### Added
+- **Ready-made image** on GitHub Container Registry: `ghcr.io/ojplayerone/homelab-dashboard` (amd64 + arm64), published with build provenance on every release. `docker compose pull` replaces the local build; `docker compose up -d --build` still works.
+- **Install with Portainer**: `compose.portainer.yml` and a README section (Stacks → Add stack → Repository).
+- `DASH_VERSION` in `.env` pins the image to a release.
+- `hash-password` also prints the hash in the form Portainer needs (`$` doubled).
+
+### Changed
+- README install steps use the real repository URL and the published image.
+
 ## [1.1.0] - 2026-12-07
 
 Tested on a real lab: 3-node Proxmox VE cluster, PBS, two Portainer CE instances, UniFi Network + Protect and GitHub.
@@ -65,6 +76,7 @@ Tested on a real lab: 3-node Proxmox VE cluster, PBS, two Portainer CE instances
 - Demo mode with generic sample data.
 - Dependabot for pip, Docker and GitHub Actions; CI with lint, tests and Docker build.
 
-[Unreleased]: https://github.com/ojplayerone/homelab-dashboard/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/ojplayerone/homelab-dashboard/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/ojplayerone/homelab-dashboard/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/ojplayerone/homelab-dashboard/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/ojplayerone/homelab-dashboard/releases/tag/v1.0.0

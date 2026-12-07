@@ -46,6 +46,8 @@ jobs:
         run: |
           cp .env.example .env
           docker compose config --quiet
+          cp .env.example stack.env
+          DASH_HOST=192.0.2.10 docker compose -f compose.portainer.yml config --quiet
 
   docker:
     name: Docker build

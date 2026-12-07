@@ -45,21 +45,27 @@ _Screenshots use the built-in demo data (`DASH_DEMO=true`)._
   - Containers run read-only, drop all capabilities except the one Caddy's binary needs, use `no-new-privileges`, and the app runs as a non-root user.
 - **Error messages are scrubbed.** Connector errors show only the HTTP status or error type, never headers or tokens.
 
-## Install (on a Docker host, e.g. an Ubuntu VM)
+## Install
+
+Two ways, same app. Both use the ready-made image from GitHub Container Registry (`ghcr.io/ojplayerone/homelab-dashboard`, amd64 + arm64), so nothing is built on your host. Your settings and secrets stay in files on the host and never go into the image or into git.
+
+### Option A: Docker Compose (recommended)
+
+On a Docker host, e.g. an Ubuntu VM:
 
 ```bash
-# 1. Get the code
+# 1. Get the files
 sudo mkdir -p /opt/homelab-dashboard && sudo chown $USER: /opt/homelab-dashboard
-git clone https://github.com/<YOU>/homelab-dashboard.git /opt/homelab-dashboard
+git clone https://github.com/ojplayerone/homelab-dashboard.git /opt/homelab-dashboard
 cd /opt/homelab-dashboard
 
-# 2. Create your private files
+# 2. Create your private files (ignored by git)
 cp .env.example .env && chmod 600 .env
 cp config/config.example.yaml config/config.yaml
-mkdir -p notes
+sudo chown 10001:10001 notes          # the app runs as uid 10001 and writes notes here
 
-# 3. Build, then create the password hash (and optionally 2FA)
-docker compose build
+# 3. Pull the image, then create the password hash (and optionally 2FA)
+docker compose pull
 docker compose run --rm --no-deps dashboard python -m app.cli hash-password
 docker compose run --rm --no-deps dashboard python -m app.cli totp-setup     # optional
 #    -> paste the printed lines into .env, and set DASH_HOST and DASH_USERNAME
@@ -72,6 +78,57 @@ docker compose logs -f dashboard
 Open `https://<DASH_HOST>:8443`. Until you trust the local CA, the browser will warn about the certificate (see below).
 
 **Try it first:** set `DASH_DEMO=true` in `.env` to run with sample data and no tokens.
+
+**Prefer to build the image yourself?** Use `docker compose up -d --build` instead of `pull`; the result is the same.
+
+### Option B: Portainer
+
+Portainer runs the stack from this repository with [`compose.portainer.yml`](compose.portainer.yml). The app still needs a few files on the Docker host, so prepare those first.
+
+**1. On the Docker host, create the folders and files:**
+
+```bash
+sudo mkdir -p /opt/homelab-dashboard/config /opt/homelab-dashboard/notes /opt/homelab-dashboard/deploy
+cd /opt/homelab-dashboard
+BASE=https://raw.githubusercontent.com/ojplayerone/homelab-dashboard/main
+sudo curl -fsSL -o deploy/Caddyfile      $BASE/deploy/Caddyfile
+sudo curl -fsSL -o config/config.yaml    $BASE/config/config.example.yaml
+sudo chown 10001:10001 notes
+
+# Password hash (and optional 2FA secret), printed ready for Portainer:
+docker run --rm -it ghcr.io/ojplayerone/homelab-dashboard:latest python -m app.cli hash-password
+docker run --rm -it ghcr.io/ojplayerone/homelab-dashboard:latest python -m app.cli totp-setup
+```
+
+Edit `config/config.yaml` for your lab (`sudo nano /opt/homelab-dashboard/config/config.yaml`).
+
+**2. In Portainer:** *Stacks → Add stack*, name it `homelab-dashboard`, choose **Repository**:
+
+| Field | Value |
+|---|---|
+| Repository URL | `https://github.com/ojplayerone/homelab-dashboard` |
+| Repository reference | `refs/heads/main` (or a release tag such as `refs/tags/v1.1.1`) |
+| Compose path | `compose.portainer.yml` |
+| Authentication | off (public repository) |
+
+Under **Environment variables** add the same variables as [`.env.example`](.env.example). At least:
+
+| Variable | Value |
+|---|---|
+| `DASH_HOST` | IP or name you open the dashboard on, e.g. `192.168.1.50` |
+| `DASH_USERNAME` | your login name |
+| `DASH_PASSWORD_HASH` | the **Portainer** line printed by `hash-password` (every `$` doubled as `$$`) |
+| `DASH_TOTP_SECRET` | optional, from `totp-setup` |
+| `DASH_ALLOWED_NETS` | optional, e.g. `192.168.1.0/24 10.8.0.0/24` |
+| tokens | `PROXMOX_TOKEN`, `UNIFI_API_KEY`, ... as used in your `config.yaml` |
+
+⚠️ Portainer writes these to a `stack.env` file, and Docker Compose treats `$` as the start of a variable. That's why the password hash needs `$$`; do the same for any token that contains `$`.
+
+Click **Deploy the stack**, then open `https://<DASH_HOST>:8443`.
+
+**Updates:** open the stack and click **Pull and redeploy** (tick *Re-pull image*). Portainer can also do this on a schedule (*GitOps updates*). Your `config.yaml`, notes and settings live on the host and in volumes, so they are kept.
+
+**Who can see the secrets:** Portainer stores stack environment variables in its own database and shows them to Portainer admins. That is fine for a single-admin lab; if others manage your Portainer, prefer Option A, where the secrets sit in a `chmod 600` file on the host.
 
 ## Read-only credentials for each source
 
@@ -141,11 +198,16 @@ Afterwards edit notes in the dashboard, or on the server with `sudo nano`. Back 
 
 ```bash
 cd /opt/homelab-dashboard
-git pull
-docker compose up -d --build
+git pull                    # new compose file, examples and docs
+docker compose pull         # new image (or: docker compose up -d --build to build it yourself)
+docker compose up -d
 docker image prune -f
 ```
-**Rollback:** `git log --oneline` → `git checkout <previous-commit>` → `docker compose up -d --build`.
+**Pin a version:** set `DASH_VERSION=1.1.1` in `.env` to stay on a release until you change it.
+
+**Rollback:** set `DASH_VERSION` to the previous release (see [Releases](https://github.com/ojplayerone/homelab-dashboard/releases)) and run `docker compose up -d`. If you build locally: `git checkout <previous-tag>` → `docker compose up -d --build`.
+
+With Portainer: open the stack and click **Pull and redeploy**.
 
 ## Backup
 

@@ -1,0 +1,53 @@
+# Stack file for Portainer (Stacks -> Add stack -> Repository, compose path: compose.portainer.yml).
+# Differences from docker-compose.yml:
+#  - uses the ready-made image from GitHub Container Registry (no build in Portainer)
+#  - secrets come from Portainer's "Environment variables" section, which Portainer writes to stack.env
+#  - host folders are absolute paths under /opt/homelab-dashboard (see README > Install with Portainer)
+name: homelab-dashboard
+
+services:
+  dashboard:
+    image: ghcr.io/ojplayerone/homelab-dashboard:${DASH_VERSION:-latest}
+    restart: unless-stopped
+    env_file: stack.env
+    environment:
+      DASH_CONFIG: /config/config.yaml
+      DASH_NOTES_DIR: /notes
+    volumes:
+      - /opt/homelab-dashboard/config:/config:ro
+      - /opt/homelab-dashboard/notes:/notes
+      - dash_data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [dash]
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      dashboard:
+        condition: service_healthy
+    ports:
+      - "8443:8443"
+    environment:
+      DASH_HOST: ${DASH_HOST:?set DASH_HOST in the stack environment variables}
+      DASH_ALLOWED_NETS: ${DASH_ALLOWED_NETS:-private_ranges}
+    volumes:
+      - /opt/homelab-dashboard/deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    networks: [dash]
+
+networks:
+  dash: {}
+
+volumes:
+  dash_data: {}
+  caddy_data: {}
+  caddy_config: {}
