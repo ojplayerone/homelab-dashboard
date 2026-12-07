@@ -1324,7 +1324,8 @@ function render() {
       } }, "Reset this page"),
       h("button", { type: "button", class: "chip on", onclick: () => setEditing(false) }, "Done")));
   }
-  kids.push(...[VIEW_FN[state.view]()].flat(Infinity));
+  const viewFn = Object.hasOwn(VIEW_FN, state.view) ? VIEW_FN[state.view] : VIEW_FN.overview; // only our own views
+  kids.push(...[viewFn()].flat(Infinity));
   $("content").replaceChildren(...kids.filter(Boolean));
   if (focusId) {
     const el = $(focusId);
