@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-07
+
+### Added
+- **Home Assistant push mode** (recommended): Home Assistant sends a read-only status summary to Labsight every minute (`deploy/homeassistant/labsight.yaml`: a `rest_command` plus an automation), signed with a shared secret. Labsight holds **no Home Assistant credential**; a leaked secret can only send fake status, not control anything. Optional source-IP check (`push_from`), size limit, and an error/alert when pushes stop (`stale_after`).
+- `python -m app.cli push-secret` creates the shared secret and prints the lines for `.env` and Home Assistant's `secrets.yaml`.
+- CI renders the Home Assistant template to catch mistakes before they reach anyone's Home Assistant.
+
+### Changed
+- Pull mode (non-admin long-lived token) still works when `push_token` is not set.
+
 ## [1.2.2] - 2026-12-07
 
 ### Fixed
@@ -96,7 +106,8 @@ Tested on a real lab: 3-node Proxmox VE cluster, PBS, two Portainer CE instances
 - Demo mode with generic sample data.
 - Dependabot for pip, Docker and GitHub Actions; CI with lint, tests and Docker build.
 
-[Unreleased]: https://github.com/ojplayerone/labsight/compare/v1.2.2...HEAD
+[Unreleased]: https://github.com/ojplayerone/labsight/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/ojplayerone/labsight/compare/v1.2.2...v1.3.0
 [1.2.2]: https://github.com/ojplayerone/labsight/compare/v1.2.1...v1.2.2
 [1.2.1]: https://github.com/ojplayerone/labsight/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/ojplayerone/labsight/compare/v1.1.1...v1.2.0

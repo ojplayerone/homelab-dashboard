@@ -28,8 +28,14 @@ portainer:                                # one entry per Portainer instance
     verify_tls: false
 
 homeassistant:
-  url: http://192.168.1.20:8123
-  token: ${HA_TOKEN}
+  url: http://192.168.1.20:8123            # used for links
+  # Push mode (recommended): Home Assistant sends its status to Labsight, so Labsight holds no
+  # Home Assistant credential. Set up deploy/homeassistant/labsight.yaml in HA (see README).
+  push_token: ${HA_PUSH_TOKEN}
+  push_from: [192.168.1.20/32]             # optional: only accept pushes from Home Assistant's IP
+  stale_after: 180                         # seconds without a push before the page shows an error
+  # Pull mode instead: remove push_token and use a non-admin long-lived token.
+  # token: ${HA_TOKEN}
   # Leave empty to auto-show alarm panels, people and door/window/motion sensors.
   entities: []
   #  - alarm_control_panel.home_alarm

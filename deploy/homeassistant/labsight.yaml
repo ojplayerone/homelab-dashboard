@@ -1,0 +1,65 @@
+# Labsight: Home Assistant push package.
+#
+# Home Assistant sends a small, read-only status summary to Labsight once a minute, so Labsight
+# needs no Home Assistant account or token at all. The summary contains: alarm panels, people,
+# door/window/garage/motion sensors, update entities, the number of entities, the IDs of
+# unavailable entities, how many lights are on and the Home Assistant version.
+#
+# Install (see Labsight README > Home Assistant):
+#   1. Copy this file to /config/packages/labsight.yaml
+#   2. In configuration.yaml, under "homeassistant:", add:   packages: !include_dir_named packages
+#   3. In secrets.yaml add (values from: python -m app.cli push-secret):
+#        labsight_push_url: "https://<LABSIGHT_HOST>:8443/api/push/homeassistant"
+#        labsight_push_auth: "Bearer <HA_PUSH_TOKEN>"
+#   4. Developer tools > YAML > Check configuration, then restart Home Assistant.
+
+rest_command:
+  labsight_push:
+    url: !secret labsight_push_url
+    method: post
+    # Labsight uses its own local CA. The request stays on your LAN.
+    verify_ssl: false
+    timeout: 10
+    headers:
+      authorization: !secret labsight_push_auth
+    content_type: "application/json"
+    payload: >-
+      {%- set ns = namespace(items=[]) -%}
+      {%- set classes = ['door', 'window', 'opening', 'garage_door', 'motion'] -%}
+      {%- for s in (states.alarm_control_panel | list) + (states.person | list)
+                 + (states.update | list) + (states.binary_sensor | list) -%}
+        {%- if s.domain != 'binary_sensor' or s.attributes.get('device_class') in classes -%}
+          {%- set ns.items = ns.items + [{
+                'entity_id': s.entity_id,
+                'state': s.state,
+                'name': s.name,
+                'device_class': s.attributes.get('device_class'),
+                'last_changed': s.last_changed.isoformat(),
+                'installed_version': s.attributes.get('installed_version'),
+                'latest_version': s.attributes.get('latest_version'),
+                'title': s.attributes.get('title'),
+                'in_progress': s.attributes.get('in_progress') not in [none, false]
+              }] -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ {
+           'entities': ns.items,
+           'entity_count': states | count,
+           'unavailable': (states | selectattr('state', 'in', ['unavailable', 'unknown'])
+                           | map(attribute='entity_id') | list)[:200],
+           'lights_on': states.light | selectattr('state', 'eq', 'on') | list | count,
+           'version': state_attr('update.home_assistant_core_update', 'installed_version')
+         } | to_json }}
+
+automation:
+  - id: labsight_push
+    alias: "Labsight: send status"
+    description: "Sends a read-only status summary to Labsight every minute."
+    mode: single
+    triggers:
+      - trigger: time_pattern
+        minutes: "/1"
+      - trigger: homeassistant
+        event: start
+    actions:
+      - action: rest_command.labsight_push

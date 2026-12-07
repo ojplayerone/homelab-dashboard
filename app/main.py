@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
+import ipaddress
 import json
 import logging
 import os
@@ -26,7 +28,7 @@ log = logging.getLogger("labsight")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
 STATIC = Path(__file__).parent / "static"
-VERSION = "1.2.2"
+VERSION = "1.3.0"
 
 problems = settings.validate()
 if problems:
@@ -41,6 +43,8 @@ app = FastAPI(title="Labsight", docs_url=None, redoc_url=None, openapi_url=None)
 
 
 # ---------------------------------------------------------------- security headers
+PUSH_PATH = "/api/push/homeassistant"
+
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
        "connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; "
        "form-action 'self'; frame-ancestors 'none'")
@@ -49,13 +53,15 @@ CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' 
 @app.middleware("http")
 async def headers_and_auth(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
     path = request.url.path
-    public = path in ("/login", "/api/login", "/api/login-info", "/healthz") or path.startswith("/static/")
+    push = path == PUSH_PATH  # authenticated by its own shared secret, not by a session
+    public = push or path in ("/login", "/api/login", "/api/login-info", "/healthz") or path.startswith("/static/")
     if not public and not auth.get_session(request.cookies.get(auth.COOKIE_NAME)):
         if path.startswith("/api/"):
             resp: Response = JSONResponse({"detail": "not authenticated"}, status_code=401)
         else:
             resp = RedirectResponse("/login", status_code=303)
-    elif request.method in ("POST", "PUT", "DELETE") and request.headers.get("x-requested-with") != "homelab-dashboard":
+    elif (not push and request.method in ("POST", "PUT", "DELETE")
+          and request.headers.get("x-requested-with") != "homelab-dashboard"):
         # Custom header = cross-site requests need a CORS preflight, which we never allow.
         resp = JSONResponse({"detail": "missing request header"}, status_code=403)
     else:
@@ -144,7 +150,11 @@ def _sources() -> dict[str, SourceFn]:
         s["portainer"] = lambda: portainer.fetch(lab["portainer"])
         s["portainer_updates"] = lambda: portainer.fetch_updates(lab["portainer"])
     if lab.get("homeassistant"):
-        s["homeassistant"] = lambda: homeassistant.fetch(lab["homeassistant"])
+        hcfg = lab["homeassistant"]
+        if hcfg.get("push_token"):
+            s["homeassistant"] = lambda: homeassistant.from_push(hcfg)
+        else:
+            s["homeassistant"] = lambda: homeassistant.fetch(hcfg)
     if lab.get("unifi"):
         s["unifi"] = lambda: unifi.fetch(lab["unifi"])
     if "protect" in lab and lab["protect"] is not False:
@@ -396,6 +406,54 @@ async def set_layout(body: LayoutBody) -> dict:
     except OSError:
         saved = False  # read-only or missing volume: layout lives until restart
     return {"ok": True, "saved": saved}
+
+
+# ---------------------------------------------------------------- Home Assistant push (HA -> Labsight)
+MAX_PUSH_BYTES = 512 * 1024
+
+
+def _push_allowed(ip: str, allowed: list) -> bool:
+    if not allowed:
+        return True
+    try:
+        addr = ipaddress.ip_address(ip)
+        return any(addr in ipaddress.ip_network(str(n), strict=False) for n in allowed)
+    except ValueError:
+        return False
+
+
+@app.post(PUSH_PATH)
+async def ha_push(request: Request) -> Response:
+    """Home Assistant sends its status here (rest_command). Bearer secret, optional source-IP list."""
+    cfg = lab.get("homeassistant") or {}
+    secret = str(cfg.get("push_token") or "")
+    if settings.demo or len(secret) < 24:
+        return JSONResponse({"detail": "not found"}, status_code=404)
+    ip = _client_ip(request)
+    if not _push_allowed(ip, cfg.get("push_from") or []):
+        log.warning("HA push refused from %s (not in push_from)", ip)
+        return JSONResponse({"detail": "forbidden"}, status_code=403)
+    sent = request.headers.get("authorization", "")
+    if not hmac.compare_digest(sent.encode(), f"Bearer {secret}".encode()):
+        log.warning("HA push with a wrong token from %s", ip)
+        await asyncio.sleep(0.5)
+        return JSONResponse({"detail": "invalid token"}, status_code=401)
+    if int(request.headers.get("content-length") or 0) > MAX_PUSH_BYTES:
+        return JSONResponse({"detail": "too large"}, status_code=413)
+    body = await request.body()
+    if len(body) > MAX_PUSH_BYTES:
+        return JSONResponse({"detail": "too large"}, status_code=413)
+    try:
+        payload = json.loads(body)
+    except ValueError:
+        return JSONResponse({"detail": "body is not JSON (check the rest_command payload template)"}, status_code=400)
+    if not isinstance(payload, dict) or not isinstance(payload.get("entities", []), list):
+        return JSONResponse({"detail": "expected an object with an entities list"}, status_code=400)
+    payload["entities"] = payload.get("entities", [])[:3000]
+    payload["unavailable"] = (payload.get("unavailable") if isinstance(payload.get("unavailable"), list) else [])[:3000]
+    homeassistant.accept_push(payload)
+    _cache.get("homeassistant", {}).pop("checked", None)  # show it on the next refresh
+    return JSONResponse({"ok": True, "entities": len(payload["entities"])})
 
 
 # ---------------------------------------------------------------- profile (display name + logo colours)

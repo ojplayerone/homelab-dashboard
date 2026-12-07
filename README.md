@@ -139,7 +139,7 @@ Click **Deploy the stack**, then open `https://<DASH_HOST>:8443`.
 | **Proxmox VE** | Datacenter → Permissions → Users: `dashboard@pve` (no password needed). API Tokens: token `dash` **with Privilege Separation**. Permissions: add both the user and the token, path `/`, role **PVEAuditor** | read-only |
 | **PBS** | Configuration → Access Control: user `dashboard@pbs`, API token `dash`. Permissions for user + token: **DatastoreAudit** on `/datastore`, plus **Audit** on `/` with *Propagate* off (only needed to list PBS package updates) | read-only |
 | **Portainer CE** | Users: create a **standard user** `dashboard` and give it access to the environment. Log in as it → My account → Access tokens | ⚠️ CE has no read-only role; the token can do what that user can. Keep it out of the admin team. A standard user only sees stacks shared with it: set each stack's **Access control** to *Restricted* and add the user |
-| **Home Assistant** | Settings → People → Users: add non-admin `dashboard` user (local only). Log in as it → Profile → Security → Long-lived access token | non-admin |
+| **Home Assistant** | **Push (recommended):** no HA account or token. Home Assistant sends its status to Labsight, see [Home Assistant push](#home-assistant-push) below. *Pull instead:* a non-admin user (local only) → Profile → Security → Long-lived access token | push: read-only by design; pull: ⚠️ HA has no read-only users |
 | **UniFi Network + Protect** | Settings → Integrations → Create New API Key. One key covers both. | ⚠️ UniFi keys carry the rights of the admin who made them; the dashboard only reads. Keep the key in `.env` only and revoke it there if needed |
 | **GitHub** | Settings → Developer settings → Fine-grained tokens. Only select your repos. Repository permissions, all **Read-only**: Metadata, Contents, Actions, Pull requests, Dependabot alerts | read-only |
 
@@ -148,6 +148,50 @@ The token formats go in `.env`:
 - PBS: `user@realm!tokenid:secret`
 
 Store the originals in your password manager.
+
+## Home Assistant push
+
+Home Assistant has no read-only accounts: any token Labsight held could also switch devices or disarm an alarm. So Labsight doesn't hold one. Instead, Home Assistant sends a small status summary to Labsight once a minute, signed with a shared secret. If that secret ever leaked, someone could only send fake status to your dashboard; they could not touch your home.
+
+What is sent: alarm panels, people, door/window/garage/motion sensors, update entities, the number of entities, the IDs of unavailable entities, how many lights are on and the Home Assistant version. Nothing else. The file is [`deploy/homeassistant/labsight.yaml`](deploy/homeassistant/labsight.yaml); read it before you install it.
+
+**1. Create the shared secret** (on the Labsight host):
+
+```bash
+docker compose run --rm --no-deps dashboard python -m app.cli push-secret
+```
+
+Put the `HA_PUSH_TOKEN=` line in Labsight's `.env`, and keep the `labsight_push_auth:` line for step 2.
+
+**2. In Home Assistant** (File editor or Studio Code Server add-on, folder `/config`):
+
+- Save [`labsight.yaml`](deploy/homeassistant/labsight.yaml) as `/config/packages/labsight.yaml`.
+- In `configuration.yaml`, make sure packages are loaded:
+
+  ```yaml
+  homeassistant:
+    packages: !include_dir_named packages
+  ```
+- In `secrets.yaml`, add:
+
+  ```yaml
+  labsight_push_url: "https://<DASH_HOST>:8443/api/push/homeassistant"
+  labsight_push_auth: "Bearer <HA_PUSH_TOKEN>"
+  ```
+- *Developer tools → YAML → Check configuration*, then restart Home Assistant.
+
+**3. In Labsight's `config/config.yaml`:**
+
+```yaml
+homeassistant:
+  url: http://<HA_IP>:8123
+  push_token: ${HA_PUSH_TOKEN}
+  push_from: [<HA_IP>/32]
+```
+
+Then `docker compose up -d`. The Home Assistant page fills in within a minute. If pushes stop for 3 minutes (`stale_after`), the page and Alerts say so.
+
+**Notes:** the request stays on your LAN; Home Assistant must be able to reach Labsight (it is in `DASH_ALLOWED_NETS` if it's on the same network). `verify_ssl: false` is set because Labsight uses its own local CA. To remove it later: delete the package file and the two secrets, and the `homeassistant:` section in Labsight.
 
 ## Trust the HTTPS certificate (once per device)
 

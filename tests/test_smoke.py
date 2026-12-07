@@ -252,3 +252,40 @@ def test_redirect_is_an_error():
 
     with pytest.raises(base.ConnectorError, match="moved"):
         asyncio.run(run())
+
+
+def test_homeassistant_push(client, monkeypatch):
+    """HA pushes a summary with a shared secret; no session, no CSRF header, no HA token in Labsight."""
+    import asyncio
+
+    from app import main
+    from app.connectors import homeassistant
+
+    secret = "s" * 40
+    monkeypatch.setattr(main.settings, "demo", False)
+    monkeypatch.setattr(main, "lab", {"homeassistant": {"push_token": secret}})
+    body = {"version": "2026.12.0", "entity_count": 400, "lights_on": 2, "unavailable": ["sensor.old"],
+            "entities": [
+                {"entity_id": "alarm_control_panel.home_alarm", "state": "disarmed", "name": "Home Alarm"},
+                {"entity_id": "person.oj", "state": "home", "name": "Oj"},
+                {"entity_id": "binary_sensor.front_door", "state": "off", "name": "Front door", "device_class": "door"},
+                {"entity_id": "update.core", "state": "on", "title": "Core",
+                 "installed_version": "1", "latest_version": "2"},
+            ]}
+    url = "/api/push/homeassistant"
+    assert client.post(url, json=body).status_code == 401                                   # no secret
+    assert client.post(url, json=body, headers={"Authorization": "Bearer wrong"}).status_code == 401
+    r = client.post(url, json=body, headers={"Authorization": f"Bearer {secret}"})          # no session needed
+    assert r.status_code == 200 and r.json()["entities"] == 4
+    assert client.post(url, content=b"x" * (main.MAX_PUSH_BYTES + 1),
+                       headers={"Authorization": f"Bearer {secret}"}).status_code == 413
+    d = asyncio.run(homeassistant.from_push({}))
+    assert d["version"] == "2026.12.0" and d["entity_count"] == 400 and d["unavailable_count"] == 1
+    shown = {e["entity_id"] for e in d["entities"]}
+    assert shown == {"alarm_control_panel.home_alarm", "person.oj", "binary_sensor.front_door"}
+    assert d["updates"][0]["latest"] == "2"
+    monkeypatch.setattr(homeassistant, "_push", {"at": 1.0, "data": homeassistant._push["data"]})
+    with pytest.raises(homeassistant.ConnectorError, match="no push"):
+        asyncio.run(homeassistant.from_push({"stale_after": 60}))
+    assert main._push_allowed("10.0.10.136", ["10.0.10.136/32"]) is True
+    assert main._push_allowed("10.0.10.99", ["10.0.10.136/32"]) is False
