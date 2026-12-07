@@ -322,3 +322,37 @@ def test_sidebar(client, tmp_path, monkeypatch):
     assert "pbs" in d["sources"]                                      # only hidden: still polled
     assert client.post("/api/sidebar", json={}, headers=HDR).json()["sidebar"] == {}   # reset
     assert "github" in client.get("/api/data?force=true").json()["sources"]
+
+
+def test_websites_connector(monkeypatch):
+    import asyncio
+
+    from app.connectors import base, websites
+
+    async def fake_http(url, want):
+        return {"state": "up", "code": 200, "ms": 42, "headers": {h: h != "x-frame-options" for h in want}}
+
+    async def fake_redirect(url):
+        return {"url": url, "code": 301, "location": "https://example.com/"}
+
+    monkeypatch.setattr(websites, "_http", fake_http)
+    monkeypatch.setattr(websites, "_redirect", fake_redirect)
+    monkeypatch.setattr(websites, "_cert_days", lambda host: {"days": 60, "expires": 0, "issuer": "Test CA"})
+    cfg = {"sites": [{"name": "ex", "url": "https://example.com", "redirects": ["https://www.example.com"]},
+                     {"name": "plain", "url": "http://insecure.example"}]}
+    out = asyncio.run(websites.fetch(cfg))
+    ok, bad = out["sites"]
+    assert ok["http"]["state"] == "up" and ok["cert"]["days"] == 60
+    assert ok["http"]["headers"]["x-frame-options"] is False
+    assert ok["redirects"][0]["code"] == 301
+    assert ok["github"] is None and ok["cloudflare"] is None   # optional parts off without tokens
+    assert "https" in bad["error"]
+    with pytest.raises(base.ConnectorError):
+        asyncio.run(websites.fetch({"sites": []}))
+
+
+def test_websites_in_demo(client):
+    login(client)
+    d = client.get("/api/data").json()
+    assert d["sources"]["websites"]["ok"]
+    assert d["sources"]["websites"]["data"]["sites"][0]["cloudflare"]["domain"]["auto_renew"] is True

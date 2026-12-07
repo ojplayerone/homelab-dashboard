@@ -58,6 +58,19 @@ github:                                   # Repo page: CI, releases, PRs, Depend
   repos: []                               # e.g. [you/labsight]; empty = all your own repos
   refresh_seconds: 300
 
+websites:                                 # public sites you run (see README → Websites)
+  refresh_seconds: 300
+  cloudflare:                             # optional, read-only token: deploys, domain expiry, traffic
+    token: ${CLOUDFLARE_API_TOKEN}
+    account_id: <ACCOUNT_ID>
+  sites:
+    - name: example.com
+      url: https://example.com
+      redirects: [https://www.example.com]  # optional: should answer 301/308
+      github: you/website                    # optional: CI (uses the github: token)
+      worker: website                        # optional: Cloudflare Worker name
+      # expect_headers: [content-security-policy, strict-transport-security]
+
 services:                                 # tiles on the Services page + up/down checks
   - { name: Proxmox, url: "https://192.168.1.11:8006", group: Infrastructure, icon: server }
   - { name: Backup Server, url: "https://192.168.1.60:8007", group: Infrastructure, icon: archive }

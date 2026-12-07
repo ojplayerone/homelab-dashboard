@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import datetime as dt
 import hmac
 import ipaddress
 import json
@@ -21,14 +22,14 @@ from pydantic import BaseModel
 
 from . import auth, demo
 from .config import load_lab_config, settings
-from .connectors import github, homeassistant, pbs, portainer, protect, proxmox, services, unifi
+from .connectors import github, homeassistant, pbs, portainer, protect, proxmox, services, unifi, websites
 from .connectors.base import ConnectorError
 
 log = logging.getLogger("labsight")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
 STATIC = Path(__file__).parent / "static"
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 
 problems = settings.validate()
 if problems:
@@ -166,6 +167,8 @@ def _sources() -> dict[str, SourceFn]:
         s["github"] = lambda: github.fetch(lab["github"])
     if lab.get("services"):
         s["services"] = lambda: services.fetch(lab["services"])
+    if lab.get("websites"):
+        s["websites"] = lambda: websites.fetch(lab["websites"], lab.get("github"))
     return s
 
 
@@ -178,6 +181,7 @@ TTL = {
     "pve_updates": 1800,        # Proxmox refreshes its package list once a day anyway
     "portainer_updates": 3600,  # each check asks the image registries
     "github": max(60, int((lab.get("github") or {}).get("refresh_seconds", 300))),
+    "websites": max(60, int((lab.get("websites") or {}).get("refresh_seconds", 300))),
     "unifi": max(REFRESH, int((lab.get("unifi") or {}).get("refresh_seconds", 60))),
     "protect": max(REFRESH, int((lab.get("protect") or {}).get("refresh_seconds", 60)
                                 if isinstance(lab.get("protect"), dict) else 60)),
@@ -296,6 +300,37 @@ def _alerts() -> list[dict]:
             add("warning", "github", f"{r['name']}: CI failing on the default branch")
         if r.get("dependabot_alerts"):
             add("warning", "github", f"{r['name']}: {r['dependabot_alerts']} open Dependabot alert(s)")
+    for w in ((_cache.get("websites") or {}).get("data") or {}).get("sites", []):
+        name = w.get("name", "site")
+        if w.get("error"):
+            add("warning", "websites", f"{name}: {w['error']}")
+            continue
+        http = w.get("http") or {}
+        if http.get("state") != "up":
+            add("critical", "websites", f"{name} is down ({http.get('code') or http.get('error') or 'no answer'})")
+        days = (w.get("cert") or {}).get("days")
+        if isinstance(days, int) and days < 14:
+            add("critical" if days < 7 else "warning", "websites", f"{name}: TLS certificate expires in {days} day(s)")
+        missing = [k for k, ok in (http.get("headers") or {}).items() if not ok]
+        if missing and http.get("state") == "up":
+            add("info", "websites", f"{name}: missing security header(s) {', '.join(missing)}")
+        for r in w.get("redirects") or []:
+            if r.get("code") not in (301, 308):
+                add("warning", "websites", f"{name}: {r.get('url')} does not redirect (HTTP {r.get('code')})")
+        ci = ((w.get("github") or {}).get("ci") or {})
+        if ci.get("conclusion") == "failure":
+            add("warning", "websites", f"{name}: CI failing on the default branch")
+        cf = w.get("cloudflare") or {}
+        dom = cf.get("domain") or {}
+        if dom.get("expires"):
+            try:
+                left = (dt.datetime.fromisoformat(dom["expires"].replace("Z", "+00:00")) - dt.datetime.now(dt.UTC)).days
+            except ValueError:
+                left = None
+            if left is not None and left < 30 and not dom.get("auto_renew"):
+                add("warning", "websites", f"{name}: domain expires in {left} day(s) and auto-renew is off")
+        for e in cf.get("errors") or []:
+            add("info", "websites", f"{name}: Cloudflare {e}")
     order = {"critical": 0, "warning": 1, "info": 2}
     out.sort(key=lambda a: order.get(a["level"], 3))
     return out
@@ -417,12 +452,13 @@ async def set_layout(body: LayoutBody) -> dict:
 SIDEBAR_FILE = DATA_DIR / "sidebar.json"
 # Pages that can be placed in groups. "unifi" is the parent of network/protect/drive.
 PAGES = ("overview", "unifi", "network", "protect", "drive", "compute", "vms", "containers", "backups",
-         "github", "home", "services", "notes")
+         "github", "websites", "home", "services", "notes")
 CHILDREN = {"unifi": ("network", "protect", "drive")}
 # Sources a page owns: turning the page "off" stops polling these (no data, alerts or updates).
 OWNS = {"unifi": ("unifi", "protect"), "network": ("unifi",), "protect": ("protect",),
         "compute": ("proxmox", "pve_updates"), "containers": ("portainer", "portainer_updates"),
-        "backups": ("pbs",), "github": ("github",), "home": ("homeassistant",), "services": ("services",)}
+        "backups": ("pbs",), "github": ("github",), "websites": ("websites",), "home": ("homeassistant",),
+        "services": ("services",)}
 _LABEL_RE = re.compile(r"^[^\x00-\x1f<>]{1,24}$")
 _GROUP_ID_RE = re.compile(r"^[a-z0-9-]{1,24}$")
 

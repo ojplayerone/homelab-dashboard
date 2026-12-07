@@ -223,6 +223,25 @@ def services() -> dict:
                           "state": "up", "code": 200, "ms": random.randint(3, 40)} for n, u, g, i in rows]}
 
 
+def websites() -> dict:
+    now = time.time()
+    iso = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))  # noqa: E731
+    hdrs = {h: True for h in ("content-security-policy", "strict-transport-security", "x-content-type-options",
+                              "x-frame-options", "referrer-policy")}
+    return {"sites": [
+        {"name": "example.com", "url": "https://example.com",
+         "http": {"state": "up", "code": 200, "ms": random.randint(40, 120), "headers": hdrs},
+         "cert": {"days": 71, "expires": now + 71 * 86400, "issuer": "Google Trust Services"},
+         "redirects": [{"url": "https://www.example.com", "code": 301, "location": "https://example.com/"}],
+         "github": {"repo": "example/website", "url": "https://github.com/example/website", "pushed_at": iso(now - 7200),
+                    "ci": {"status": "completed", "conclusion": "success", "url": "https://github.com/example/website",
+                           "when": iso(now - 7000)}},
+         "cloudflare": {"deploy": {"when": iso(now - 6900), "source": "wrangler", "trigger": "deployment", "message": ""},
+                        "domain": {"expires": iso(now + 540 * 86400), "auto_renew": True, "locked": True, "status": "active"},
+                        "traffic": {"requests": 1840, "cached": 1312, "threats": 3, "visitors": 214}}},
+    ]}
+
+
 def pve_updates() -> dict:
     pk = [{"name": "pve-manager", "current": "9.3.1", "latest": "9.3.2", "priority": "optional", "origin": "Proxmox"},
           {"name": "proxmox-kernel-7.0", "current": "7.0.14-32", "latest": "7.0.15-1", "priority": "optional", "origin": "Proxmox"},
@@ -238,6 +257,6 @@ def portainer_updates() -> dict:
                      "stack": "immich"}]}]}
 
 
-SOURCES = {"proxmox": proxmox, "pbs": pbs, "portainer": portainer, "homeassistant": homeassistant,
+SOURCES = {"websites": websites, "proxmox": proxmox, "pbs": pbs, "portainer": portainer, "homeassistant": homeassistant,
            "unifi": unifi, "protect": protect, "github": github, "services": services,
            "pve_updates": pve_updates, "portainer_updates": portainer_updates}

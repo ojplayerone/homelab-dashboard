@@ -142,6 +142,7 @@ Click **Deploy the stack**, then open `https://<DASH_HOST>:8443`.
 | **Home Assistant** | **Push (recommended):** no HA account or token. Home Assistant sends its status to Labsight, see [Home Assistant push](#home-assistant-push) below. *Pull instead:* a non-admin user (local only) → Profile → Security → Long-lived access token | push: read-only by design; pull: ⚠️ HA has no read-only users |
 | **UniFi Network + Protect** | Settings → Integrations → Create New API Key. One key covers both. | ⚠️ UniFi keys carry the rights of the admin who made them; the dashboard only reads. Keep the key in `.env` only and revoke it there if needed |
 | **GitHub** | Settings → Developer settings → Fine-grained tokens. Only select your repos. Repository permissions, all **Read-only**: Metadata, Contents, Actions, Pull requests, Dependabot alerts | read-only |
+| **Cloudflare** (optional, for [Websites](#websites)) | My Profile → API Tokens → Create Token → *Custom token*. Account permissions: **Workers Scripts: Read**, plus the read-only **Registrar** / domain registration permission if your token page lists one (for domain expiry and auto-renew; without it that row is skipped). Zone permissions: **Zone: Read**, **Analytics: Read**. Account resources: your account only; zone resources: only the site's zone | read-only |
 
 The token formats go in `.env`:
 - Proxmox: `user@realm!tokenid=secret`
@@ -218,11 +219,40 @@ Then delete the local copy. The CA lives in the `caddy_data` volume: back it up,
 | Containers | Docker containers per host | Portainer |
 | Backups | Datastores, backup age per guest | PBS |
 | GitHub | CI, releases, PRs, Dependabot alerts | GitHub API |
+| Websites | Your public sites: up/down, response time, TLS expiry, security headers, `www` redirect, CI, last deploy, domain expiry, 24 h traffic | HTTPS checks from the Labsight host; optional GitHub + Cloudflare (read-only) |
 | Home Assistant | Alarm, people, doors/windows/motion | Home Assistant |
 | Services | Your links with up/down checks | HTTP checks |
 | Notes | Your Markdown docs | `notes/` folder |
 
 The name top-left is `site_name` in `config/config.yaml`.
+
+## Websites
+
+Lists the public sites you run, for example a portfolio on Cloudflare. For each site Labsight checks, **from the Labsight host**:
+- whether it answers and how fast (a plain GET, no credentials)
+- days until the TLS certificate expires, and who issued it
+- the security headers (`content-security-policy`, `strict-transport-security`, `x-content-type-options`, `x-frame-options`, `referrer-policy` by default; change with `expect_headers`)
+- that aliases such as `www` answer with a 301/308 redirect (`redirects`)
+
+Optional, all read-only:
+- `github: you/site-repo`: CI on the default branch, using the token from the `github:` section (give that token access to the repo)
+- `cloudflare:` with a [read-only API token](#read-only-credentials-for-each-source) and your account ID (Cloudflare dashboard → Account home, right-hand side): latest Worker deployment (`worker: <name>`), domain expiry / auto-renew / lock from Cloudflare Registrar, and requests, visitors and threats in the last 24 h
+
+```yaml
+websites:
+  refresh_seconds: 300
+  cloudflare:
+    token: ${CLOUDFLARE_API_TOKEN}
+    account_id: <ACCOUNT_ID>
+  sites:
+    - name: example.com
+      url: https://example.com
+      redirects: [https://www.example.com]
+      github: you/website
+      worker: website
+```
+
+Alerts: a site that is down (critical), a certificate with less than 14 days left, a missing redirect, failing CI, a domain expiring within 30 days with auto-renew off, and (as info) missing security headers or Cloudflare data that the token can't read.
 
 ## Customize the sidebar
 
@@ -299,6 +329,7 @@ See [`config/config.example.yaml`](config/config.example.yaml) and [`.env.exampl
 - restarting or unhealthy containers
 - offline UniFi devices
 - services that are down
+- websites that are down, expiring certificates or domains, missing redirects or security headers
 
 ## Develop
 

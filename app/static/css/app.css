@@ -619,3 +619,7 @@ body.customizing .sidebar { overflow-y: auto; }
 .guide-block-head .btn { margin-left: auto; height: 28px; }
 .code { margin: 0; padding: 12px 14px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border); font-family: var(--mono);
   font-size: 12.5px; line-height: 1.55; white-space: pre; overflow-x: auto; color: var(--text); }
+
+/* Websites page */
+.site-rows { display: flex; flex-direction: column; gap: 6px; }
+.site-rows .kv b { text-align: right; overflow-wrap: anywhere; }

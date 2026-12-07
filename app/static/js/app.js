@@ -66,6 +66,7 @@ const VIEWS = [
   { id: "containers", label: "Containers", icon: "box", group: "Infrastructure", src: ["portainer", "docker"] },
   { id: "backups", label: "Backups", icon: "archive", group: "Infrastructure", src: ["pbs"] },
   { id: "github", label: "GitHub", icon: "branch", group: "Repo", src: ["github"] },
+  { id: "websites", label: "Websites", icon: "globe", group: "Repo", src: ["websites"] },
   { id: "home", label: "Home Assistant", icon: "home", group: "Automation", src: ["homeassistant"] },
   { id: "services", label: "Services", icon: "globe", group: "Shortcuts", src: ["services"] },
   { id: "notes", label: "Notes", icon: "book", group: "Shortcuts" },
@@ -74,7 +75,7 @@ const VIEWS = [
 ];
 // Where each alert source lives, so an alert can link to its page.
 const SOURCE_VIEW = { pve_updates: "updates", portainer_updates: "updates", proxmox: "compute", pbs: "backups", portainer: "containers", docker: "containers", unifi: "network",
-  protect: "protect", github: "github", homeassistant: "home", services: "services" };
+  protect: "protect", github: "github", websites: "websites", homeassistant: "home", services: "services" };
 const PARENTS = { unifi: { label: "UniFi", icon: "wifi" } };
 const state = {
   data: null, view: "overview", lastOk: 0, loading: false,
@@ -194,10 +195,11 @@ function setThemeIcon() {
 // Which sources a page needs to have something to show, and which it "owns" (turning the page
 // off stops polling these). Mirrors OWNS in main.py.
 const NEEDS = { network: ["unifi"], protect: ["protect"], drive: ["unifi", "pbs", "proxmox"], compute: ["proxmox"],
-  vms: ["proxmox"], containers: ["portainer"], backups: ["pbs"], github: ["github"], home: ["homeassistant"],
-  services: ["services"] };
+  vms: ["proxmox"], containers: ["portainer"], backups: ["pbs"], github: ["github"], websites: ["websites"],
+  home: ["homeassistant"], services: ["services"] };
 const OWNS = { unifi: ["unifi", "protect"], network: ["unifi"], protect: ["protect"], compute: ["proxmox"],
-  containers: ["portainer"], backups: ["pbs"], github: ["github"], home: ["homeassistant"], services: ["services"] };
+  containers: ["portainer"], backups: ["pbs"], github: ["github"], websites: ["websites"], home: ["homeassistant"],
+  services: ["services"] };
 const UNIFI_KIDS = ["network", "protect", "drive"];
 const VIEW_BY_ID = Object.fromEntries(VIEWS.map((v) => [v.id, v]));
 const itemLabel = (id) => (id === "unifi" ? PARENTS.unifi.label : VIEW_BY_ID[id]?.label || id);
@@ -570,6 +572,12 @@ const GUIDES = {
     "On GitHub: Settings → Developer settings → Fine-grained tokens → Generate new token.",
     "Repository access: Only select repositories. Permissions, all Read-only: Actions, Contents, Dependabot alerts, Metadata, Pull requests."],
     config: "github:\n  token: ${GITHUB_TOKEN}\n  repos: [<you>/<repo>]", env: "GITHUB_TOKEN=<github_pat_...>" },
+  websites: { title: "Add your websites", anchor: "websites", steps: [
+    "List the public sites you run. Labsight checks each one from this host: up/down, response time, TLS certificate expiry and security headers. No token needed for that.",
+    "Optional: github: <you>/<repo> shows the site's CI (uses the token from the github: section; give that token access to the repo).",
+    "Optional, for Cloudflare-hosted sites: create a read-only API token (My Profile → API Tokens → Custom token) with Account: Workers Scripts Read (+ a read-only Registrar permission if offered, for domain expiry), and Zone: Zone Read and Analytics Read, limited to your account and the site's zone. It shows the latest deploy, domain expiry/auto-renew and 24 h traffic."],
+    config: "websites:\n  cloudflare:                       # optional\n    token: ${CLOUDFLARE_API_TOKEN}\n    account_id: <ACCOUNT_ID>\n  sites:\n    - name: example.com\n      url: https://example.com\n      redirects: [https://www.example.com]   # optional: should 301 to url\n      github: <you>/<website-repo>          # optional\n      worker: <worker-name>                 # optional (Cloudflare Workers)",
+    env: "CLOUDFLARE_API_TOKEN=<read-only token>" },
   services: { title: "Add your services", anchor: "configuration-reference", steps: [
     "List the web apps you want as tiles with an up/down check. No token needed."],
     config: "services:\n  - { name: Proxmox, url: \"https://<IP>:8006\", group: Infrastructure, icon: server }\n  - { name: Jellyfin, url: \"http://<IP>:8096\", group: Media, icon: play }",
@@ -849,6 +857,13 @@ VIEW_FN.overview = () => {
     const ok = withCi.filter((r) => r.ci.conclusion === "success").length;
     tiles.push(kpi({ ico: "branch", tone: ok === withCi.length ? "ok" : "warn", label: "GitHub CI", value: `${ok}`, unit: `/ ${withCi.length}`,
       foot: `${gh.repos.reduce((s, r) => s + (r.open_prs || 0), 0)} open PR${gh.repos.reduce((s, r) => s + (r.open_prs || 0), 0) === 1 ? "" : "s"}`, go: "github" }));
+  }
+  const ws = src("websites");
+  if (ws) {
+    const up = ws.sites.filter((s) => s.http?.state === "up").length;
+    const cmin = Math.min(...ws.sites.map((s) => s.cert?.days).filter((x) => typeof x === "number"));
+    tiles.push(kpi({ ico: "globe", tone: up === ws.sites.length ? "ok" : "crit", label: "Websites", value: `${up}`, unit: `/ ${ws.sites.length} up`,
+      foot: Number.isFinite(cmin) ? `TLS ${cmin} days left` : "", go: "websites" }));
   }
   if (ha) {
     const alarm = ha.entities.find((e) => e.entity_id.startsWith("alarm_control_panel."));
@@ -1234,6 +1249,69 @@ VIEW_FN.github = () => {
             : r.dependabot_alerts ? pill(`${r.dependabot_alerts} open`, "warn") : pill("none", "ok")))),
       r.error ? null : h("div", { class: "kv mt" }, h("span", { text: [r.language, r.stars ? `★ ${r.stars}` : null].filter(Boolean).join(" · ") || " " }),
         h("b", { text: r.pushed_at ? `pushed ${ago(Date.parse(r.pushed_at) / 1000)}` : "" }))), r.full_name))))),
+  ];
+};
+
+const daysTo = (iso) => (iso ? Math.round((Date.parse(iso) - Date.now()) / 86400000) : null);
+const shortNum = (n) => (n >= 10000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${n}`);
+
+VIEW_FN.websites = () => {
+  const ws = src("websites");
+  const b = banner("websites", "Websites");
+  if (!ws) return [b];
+  const sites = ws.sites;
+  const up = sites.filter((s) => s.http?.state === "up").length;
+  const ms = sites.map((s) => s.http?.ms).filter((x) => typeof x === "number");
+  const certMin = Math.min(...sites.map((s) => s.cert?.days).filter((x) => typeof x === "number"));
+  const reqs = sites.reduce((t, s) => t + (s.cloudflare?.traffic?.requests || 0), 0);
+  const visitors = sites.reduce((t, s) => t + (s.cloudflare?.traffic?.visitors || 0), 0);
+  const hasTraffic = sites.some((s) => s.cloudflare?.traffic);
+  const ext = (href, ...kids) => h("a", { href, target: "_blank", rel: "noopener noreferrer" }, ...kids);
+  const row = (label, value) => h("div", { class: "kv" }, h("span", { text: label }), typeof value === "string" ? h("b", { text: value }) : h("b", {}, value));
+  const card = (s) => {
+    if (s.error) {
+      return h("div", { class: "card" }, h("div", { class: "repo-head" }, icon("globe"), h("span", { class: "repo-name", text: s.name }),
+        h("span", { class: "grow" }), pill("error", "crit")), h("div", { class: "repo-desc", text: s.error }));
+    }
+    const hd = s.http?.headers || {};
+    const missing = Object.entries(hd).filter(([, ok]) => !ok).map(([k]) => k);
+    const cf = s.cloudflare || {};
+    const dom = cf.domain;
+    const dleft = daysTo(dom?.expires);
+    const ci = s.github?.ci;
+    return h("div", { class: "card" },
+      h("div", { class: "repo-head" }, icon("globe"), ext(s.url, h("span", { class: "repo-name", text: s.name })), h("span", { class: "grow" }),
+        s.http?.state === "up" ? pill("up", "ok") : pill("down", "crit")),
+      h("div", { class: "repo-stats" },
+        h("div", { class: "repo-stat" }, h("div", { class: "l", text: "Response" }), h("div", { class: "v",
+          text: s.http?.ms != null ? `${s.http.ms} ms · HTTP ${s.http.code}` : (s.http?.error || "–") })),
+        h("div", { class: "repo-stat" }, h("div", { class: "l", text: "TLS certificate" }), h("div", { class: "v" },
+          typeof s.cert?.days === "number" ? pill(`${s.cert.days} days`, s.cert.days < 7 ? "crit" : s.cert.days < 14 ? "warn" : "ok")
+            : h("span", { class: "muted", text: s.cert?.error || "–" }))),
+        h("div", { class: "repo-stat" }, h("div", { class: "l", text: "Security headers" }), h("div", { class: "v" },
+          Object.keys(hd).length ? (missing.length ? pill(`${missing.length} missing`, "warn") : pill(`${Object.keys(hd).length}/${Object.keys(hd).length}`, "ok"))
+            : h("span", { class: "muted", text: "–" }))),
+        h("div", { class: "repo-stat" }, h("div", { class: "l", text: "CI" }), h("div", { class: "v" },
+          s.github ? (s.github.error ? pill("error", "crit") : (ci?.url ? ext(ci.url, ciPill(ci)) : ciPill(ci))) : h("span", { class: "muted", text: "not linked" })))),
+      h("div", { class: "site-rows mt" },
+        s.cert?.issuer ? row("Certificate issuer", s.cert.issuer) : null,
+        ...(s.redirects || []).map((r) => row(r.url.replace(/^https?:\/\//, ""), r.code === 301 || r.code === 308 ? `→ ${r.code} redirect` : `HTTP ${r.code ?? r.error}`)),
+        missing.length ? row("Missing headers", missing.join(", ")) : null,
+        cf.deploy ? row("Last deploy", `${ago(Date.parse(cf.deploy.when) / 1000)}${cf.deploy.trigger ? ` · ${cf.deploy.trigger}` : ""}`) : null,
+        dom ? row("Domain", h("span", {}, dleft !== null ? `expires in ${dleft} d · ` : "", dom.auto_renew ? "auto-renew on" : "auto-renew OFF",
+          dom.locked ? " · locked" : " · unlocked")) : null,
+        cf.traffic ? row("Last 24 h", `${shortNum(cf.traffic.requests)} requests · ${shortNum(cf.traffic.visitors)} visitors · ${cf.traffic.threats} threats`) : null,
+        s.github?.repo ? row("Repo", s.github.url ? ext(s.github.url, s.github.repo) : s.github.repo) : null,
+        ...(cf.errors || []).map((e) => row("Cloudflare", e))));
+  };
+  return [
+    b,
+    kpiRow(
+      kpi({ ico: "globe", tone: up === sites.length ? "ok" : "crit", label: "Sites up", value: `${up}`, unit: `/ ${sites.length}`, foot: "checked from this host" }),
+      kpi({ ico: "activity", tone: "teal", label: "Response time", value: ms.length ? `${Math.max(...ms)}` : "–", unit: ms.length ? "ms" : "", foot: ms.length > 1 ? "slowest site" : "time to first response" }),
+      kpi({ ico: "lock", tone: certMin < 14 ? "warn" : "ok", label: "TLS certificate", value: Number.isFinite(certMin) ? `${certMin}` : "–", unit: Number.isFinite(certMin) ? "days" : "", foot: "until the next expiry" }),
+      hasTraffic ? kpi({ ico: "chart", tone: "teal", label: "Requests (24 h)", value: shortNum(reqs), foot: `${shortNum(visitors)} visitors` }) : null),
+    section("Sites", null, sortGrid("websites:sites", h("div", { class: "grid g-3" }, sites.map((s) => keyed(card(s), s.url))))),
   ];
 };
 

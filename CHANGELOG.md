@@ -5,6 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-07
+
+### Added
+- **Websites** page for the public sites you run: up/down and response time checked from the Labsight host, TLS certificate days left, security headers, `www`→root redirect, CI from the site's GitHub repo, and (optional, read-only Cloudflare token) the latest Worker deployment, domain expiry / auto-renew / lock from Cloudflare Registrar and 24 h requests, visitors and threats.
+- Overview tile and alerts for sites that are down, expiring certificates or domains, missing redirects, failing CI and missing security headers.
+- Setup guide on the Websites page when it isn't configured yet.
+
 ## [1.4.0] - 2026-12-07
 
 ### Added
