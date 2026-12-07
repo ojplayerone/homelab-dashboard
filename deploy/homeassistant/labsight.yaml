@@ -45,8 +45,10 @@ rest_command:
       {{ {
            'entities': ns.items,
            'entity_count': states | count,
-           'unavailable': (states | selectattr('state', 'in', ['unavailable', 'unknown'])
-                           | map(attribute='entity_id') | list)[:200],
+           'unavailable': (states | selectattr('state', 'eq', 'unavailable')
+                           | rejectattr('domain', 'in', ['button', 'notify', 'tts', 'stt', 'ai_task', 'scene',
+                                                         'event', 'conversation', 'input_button', 'image'])
+                           | map(attribute='entity_id') | list)[:500],
            'lights_on': states.light | selectattr('state', 'eq', 'on') | list | count,
            'version': state_attr('update.home_assistant_core_update', 'installed_version')
          } | to_json }}

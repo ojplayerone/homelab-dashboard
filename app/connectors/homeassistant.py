@@ -9,6 +9,10 @@ from .base import ConnectorError, client, get_json, require
 
 AUTO_DOMAINS = ("alarm_control_panel", "person")
 AUTO_DEVICE_CLASSES = {"door", "window", "opening", "garage_door", "motion"}
+# Entities without a real state (buttons, notify services, speech engines...) report "unknown" or
+# "unavailable" all the time; they are not broken, so they are never listed as unavailable.
+STATELESS = ("button.", "notify.", "tts.", "stt.", "ai_task.", "scene.", "event.", "conversation.",
+             "input_button.", "image.")
 
 
 def _slim(s: dict) -> dict:
@@ -48,8 +52,8 @@ def summarize(states: list[dict], cfg: dict, version: str | None = None, locatio
         ]
     ignore_prefixes = tuple(cfg.get("ignore_unavailable", []))
     if unavailable_ids is None:
-        unavailable_ids = [s["entity_id"] for s in states if s.get("state") in ("unavailable", "unknown")]
-    unavailable = [e for e in unavailable_ids if not e.startswith(ignore_prefixes or ("\0",))]
+        unavailable_ids = [s["entity_id"] for s in states if s.get("state") == "unavailable"]
+    unavailable = [e for e in unavailable_ids if not e.startswith(STATELESS + ignore_prefixes)]
     domains: dict[str, int] = {}
     for s in states:
         d = s["entity_id"].split(".")[0]

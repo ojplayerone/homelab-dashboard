@@ -5,6 +5,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-07
+
+### Fixed
+- Home Assistant "Unavailable" only counts entities that are really `unavailable`. Entities with no data yet (`unknown`) and stateless ones (buttons, notify, TTS/STT, AI tasks, scenes, events) are no longer listed; on a real install that was 200+ false entries. Update `packages/labsight.yaml` in Home Assistant to the new version to get the accurate count (Labsight also filters stateless entities itself).
+
 ## [1.3.0] - 2026-12-07
 
 ### Added
@@ -106,7 +111,8 @@ Tested on a real lab: 3-node Proxmox VE cluster, PBS, two Portainer CE instances
 - Demo mode with generic sample data.
 - Dependabot for pip, Docker and GitHub Actions; CI with lint, tests and Docker build.
 
-[Unreleased]: https://github.com/ojplayerone/labsight/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/ojplayerone/labsight/compare/v1.3.1...HEAD
+[1.3.1]: https://github.com/ojplayerone/labsight/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/ojplayerone/labsight/compare/v1.2.2...v1.3.0
 [1.2.2]: https://github.com/ojplayerone/labsight/compare/v1.2.1...v1.2.2
 [1.2.1]: https://github.com/ojplayerone/labsight/compare/v1.2.0...v1.2.1

@@ -264,7 +264,7 @@ def test_homeassistant_push(client, monkeypatch):
     secret = "s" * 40
     monkeypatch.setattr(main.settings, "demo", False)
     monkeypatch.setattr(main, "lab", {"homeassistant": {"push_token": secret}})
-    body = {"version": "2026.12.0", "entity_count": 400, "lights_on": 2, "unavailable": ["sensor.old"],
+    body = {"version": "2026.12.0", "entity_count": 400, "lights_on": 2, "unavailable": ["sensor.old", "button.x"],
             "entities": [
                 {"entity_id": "alarm_control_panel.home_alarm", "state": "disarmed", "name": "Home Alarm"},
                 {"entity_id": "person.oj", "state": "home", "name": "Oj"},

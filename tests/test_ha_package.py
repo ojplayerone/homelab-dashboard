@@ -28,6 +28,8 @@ RAW = [
     _State("binary_sensor.cpu", "on", "CPU", device_class="problem"),
     _State("light.hall", "on", "Hall"),
     _State("sensor.old", "unavailable", "Old"),
+    _State("sensor.pace", "unknown", "Pace"),            # no data yet: not broken
+    _State("button.restart", "unavailable", "Restart"),  # stateless: never listed
 ]
 
 
