@@ -28,7 +28,7 @@ log = logging.getLogger("labsight")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
 STATIC = Path(__file__).parent / "static"
-VERSION = "1.3.1"
+VERSION = "1.4.0"
 
 problems = settings.validate()
 if problems:
@@ -204,8 +204,11 @@ async def _run(name: str, fn: SourceFn) -> dict[str, Any]:
 async def _refresh(force: bool = False) -> None:
     async with _lock:
         now = time.time()
+        off = _off_sources()
+        for n in off:
+            _cache.pop(n, None)  # turned off in the sidebar: no data, alerts or updates
         stale = {n: f for n, f in SOURCES.items()
-                 if force or now - _cache.get(n, {}).get("checked", 0) > TTL.get(n, REFRESH) - 2}
+                 if n not in off and (force or now - _cache.get(n, {}).get("checked", 0) > TTL.get(n, REFRESH) - 2)}
         if not stale:
             return
         results = await asyncio.gather(*(_run(n, f) for n, f in stale.items()))
@@ -356,6 +359,8 @@ async def data(force: bool = False) -> dict:
         "user": _profile.get("name") or settings.display_name,
         "logo": _profile.get("logo") or DEFAULT_LOGO,
         "sources": {k: {kk: vv for kk, vv in v.items() if kk != "checked"} for k, v in _cache.items()},
+        "configured": sorted(SOURCES),          # set up in config.yaml (whether shown or not)
+        "sidebar": _sidebar,
         "alerts": _alerts(),
         "updates": _updates(),
     }
@@ -406,6 +411,96 @@ async def set_layout(body: LayoutBody) -> dict:
     except OSError:
         saved = False  # read-only or missing volume: layout lives until restart
     return {"ok": True, "saved": saved}
+
+
+# ---------------------------------------------------------------- sidebar (sections, order, hide / turn off)
+SIDEBAR_FILE = DATA_DIR / "sidebar.json"
+# Pages that can be placed in groups. "unifi" is the parent of network/protect/drive.
+PAGES = ("overview", "unifi", "network", "protect", "drive", "compute", "vms", "containers", "backups",
+         "github", "home", "services", "notes")
+CHILDREN = {"unifi": ("network", "protect", "drive")}
+# Sources a page owns: turning the page "off" stops polling these (no data, alerts or updates).
+OWNS = {"unifi": ("unifi", "protect"), "network": ("unifi",), "protect": ("protect",),
+        "compute": ("proxmox", "pve_updates"), "containers": ("portainer", "portainer_updates"),
+        "backups": ("pbs",), "github": ("github",), "home": ("homeassistant",), "services": ("services",)}
+_LABEL_RE = re.compile(r"^[^\x00-\x1f<>]{1,24}$")
+_GROUP_ID_RE = re.compile(r"^[a-z0-9-]{1,24}$")
+
+
+def _clean_sidebar(raw: object) -> dict:
+    """Keep only known pages and sane labels; the page fills in anything missing."""
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, Any] = {}
+    seen: set[str] = set()
+    groups = []
+    for g in raw.get("groups", [])[:12] if isinstance(raw.get("groups"), list) else []:
+        if not isinstance(g, dict) or not _GROUP_ID_RE.match(str(g.get("id", ""))):
+            continue
+        label = str(g.get("label", "")).strip()
+        if not _LABEL_RE.match(label):
+            continue
+        items = []
+        for i in g.get("items", []) if isinstance(g.get("items"), list) else []:
+            if i in PAGES and i not in seen and i not in CHILDREN["unifi"]:
+                items.append(i)
+                seen.add(i)
+        groups.append({"id": g["id"], "label": label, "items": items})
+    if groups:
+        out["groups"] = groups
+    kids = raw.get("children", {}).get("unifi") if isinstance(raw.get("children"), dict) else None
+    if isinstance(kids, list):
+        order = [k for k in kids if k in CHILDREN["unifi"]]
+        if sorted(set(order)) == sorted(CHILDREN["unifi"]) and len(order) == len(CHILDREN["unifi"]):
+            out["children"] = {"unifi": order}
+    hidden = raw.get("hidden") if isinstance(raw.get("hidden"), dict) else {}
+    out["hidden"] = {k: v for k, v in hidden.items() if k in PAGES and k != "overview" and v in ("hide", "off")}
+    shown = raw.get("shown") if isinstance(raw.get("shown"), list) else []
+    out["shown"] = [p for p in shown if p in PAGES and p not in out["hidden"]][:len(PAGES)]
+    return out
+
+
+def _load_sidebar() -> dict:
+    try:
+        return _clean_sidebar(json.loads(SIDEBAR_FILE.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return {}
+
+
+_sidebar: dict = _load_sidebar()
+
+
+def _off_sources() -> set[str]:
+    off: set[str] = set()
+    for page, mode in (_sidebar.get("hidden") or {}).items():
+        if mode == "off":
+            off.update(OWNS.get(page, ()))
+    return off
+
+
+@app.get("/api/sidebar")
+async def get_sidebar() -> dict:
+    return _sidebar
+
+
+@app.post("/api/sidebar")
+async def set_sidebar(request: Request) -> dict:
+    global _sidebar
+    try:
+        raw = await request.json()
+    except ValueError:
+        raise HTTPException(400, "expected JSON") from None
+    clean = {} if raw == {} else _clean_sidebar(raw)   # {} = back to the default sidebar
+    _sidebar = clean
+    saved = True
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = SIDEBAR_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(clean, indent=1), encoding="utf-8")
+        tmp.replace(SIDEBAR_FILE)
+    except OSError:
+        saved = False
+    return {"ok": True, "saved": saved, "sidebar": clean}
 
 
 # ---------------------------------------------------------------- Home Assistant push (HA -> Labsight)

@@ -289,3 +289,36 @@ def test_homeassistant_push(client, monkeypatch):
         asyncio.run(homeassistant.from_push({"stale_after": 60}))
     assert main._push_allowed("10.0.10.136", ["10.0.10.136/32"]) is True
     assert main._push_allowed("10.0.10.99", ["10.0.10.136/32"]) is False
+
+
+def test_sidebar(client, tmp_path, monkeypatch):
+    """Sidebar order/groups/hidden are validated and stored; 'off' stops a source and its alerts."""
+    from app import main
+
+    monkeypatch.setattr(main, "SIDEBAR_FILE", tmp_path / "sidebar.json")
+    monkeypatch.setattr(main, "DATA_DIR", tmp_path)
+    login(client)
+    body = {
+        "groups": [
+            {"id": "infra", "label": "Infrastructure", "items": ["compute", "vms", "services", "nope", "vms"]},
+            {"id": "bad id!", "label": "x", "items": ["github"]},
+            {"id": "dash", "label": "<b>", "items": ["overview"]},
+        ],
+        "children": {"unifi": ["protect", "network", "drive"]},
+        "hidden": {"github": "off", "backups": "hide", "overview": "off", "x": "off"},
+        "shown": ["home", "github"],
+    }
+    r = client.post("/api/sidebar", json=body, headers=HDR).json()
+    sb = r["sidebar"]
+    assert r["saved"] and (tmp_path / "sidebar.json").exists()
+    assert sb["groups"] == [{"id": "infra", "label": "Infrastructure", "items": ["compute", "vms", "services"]}]
+    assert sb["children"] == {"unifi": ["protect", "network", "drive"]}
+    assert sb["hidden"] == {"github": "off", "backups": "hide"}       # overview can't be hidden
+    assert sb["shown"] == ["home"]                                    # hidden wins over shown
+    assert main._off_sources() == {"github"}
+    d = client.get("/api/data?force=true").json()
+    assert "github" not in d["sources"] and "github" in d["configured"]
+    assert not [a for a in d["alerts"] if a["source"] == "github"]
+    assert "pbs" in d["sources"]                                      # only hidden: still polled
+    assert client.post("/api/sidebar", json={}, headers=HDR).json()["sidebar"] == {}   # reset
+    assert "github" in client.get("/api/data?force=true").json()["sources"]

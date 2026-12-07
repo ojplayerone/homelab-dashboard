@@ -224,6 +224,19 @@ Then delete the local copy. The CA lives in the `caddy_data` volume: back it up,
 
 The name top-left is `site_name` in `config/config.yaml`.
 
+## Customize the sidebar
+
+Click **Customize sidebar** (bottom of the menu) to:
+
+- **Reorder**: drag pages within a group, between groups, and drag whole groups. UniFi's sub-pages (Network, Protect, Drive) can be reordered too.
+- **Rename, add or delete groups** (a group can be deleted once it's empty).
+- **Remove a section** with ×, and choose:
+  - **Hide from the menu**: the page disappears, but its alerts, updates and Overview tiles keep working.
+  - **Turn off**: Labsight stops checking it altogether, so no data, alerts or updates.
+- **Add a section** back, including ones you haven't connected yet. Their page then shows a **setup guide** with the read-only credential to create and the exact lines for `config/config.yaml` and `.env`. Secrets are never entered in the browser.
+
+Sections that aren't set up in `config.yaml` are hidden until you add them, so a new install only shows what it uses. **Reset to default** brings back the original menu. The sidebar is stored on the server (`dash_data` volume, `sidebar.json`), so every device shows the same. Alerts and Updates always stay at the bottom.
+
 ## Layout, updates and live view
 
 - **Edit layout** (move icon, top right): drag cards within a section. The layout is stored in the `dash_data` Docker volume, so it is shared by all your devices. Back it up with the other volumes if you care about it.

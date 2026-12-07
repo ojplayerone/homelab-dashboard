@@ -80,6 +80,7 @@ const state = {
   data: null, view: "overview", lastOk: 0, loading: false,
   q: { guests: "", containers: "", notes: "", clients: "" }, showStopped: true,
   history: {}, note: null, notes: null, guestType: "all", layout: {}, editing: false,
+  customizing: false, navMenu: null, navMsg: "", navReset: false,
   open: (() => { try { return JSON.parse(localStorage.getItem("hd-nav") || "{}"); } catch (e) { return {}; } })(),
 };
 
@@ -87,6 +88,8 @@ const state = {
 function buildChrome() {
   $("brand-mark").append(icon("logo"));
   $("avatar").addEventListener("click", toggleProfile);
+  $("nav-custom").append(icon("sliders"), h("span", { text: "Customize sidebar" }));
+  $("nav-custom").addEventListener("click", () => toggleCustomize());
   $("refresh-btn").append(icon("refresh"));
   $("edit-btn").append(icon("move"));
   $("edit-btn").addEventListener("click", () => setEditing(!state.editing));
@@ -187,59 +190,295 @@ function setThemeIcon() {
   $("theme-btn").replaceChildren(icon(dark ? "sun" : "moon"));
 }
 
+/* ============================================================ sidebar (customisable) */
+// Which sources a page needs to have something to show, and which it "owns" (turning the page
+// off stops polling these). Mirrors OWNS in main.py.
+const NEEDS = { network: ["unifi"], protect: ["protect"], drive: ["unifi", "pbs", "proxmox"], compute: ["proxmox"],
+  vms: ["proxmox"], containers: ["portainer"], backups: ["pbs"], github: ["github"], home: ["homeassistant"],
+  services: ["services"] };
+const OWNS = { unifi: ["unifi", "protect"], network: ["unifi"], protect: ["protect"], compute: ["proxmox"],
+  containers: ["portainer"], backups: ["pbs"], github: ["github"], home: ["homeassistant"], services: ["services"] };
+const UNIFI_KIDS = ["network", "protect", "drive"];
+const VIEW_BY_ID = Object.fromEntries(VIEWS.map((v) => [v.id, v]));
+const itemLabel = (id) => (id === "unifi" ? PARENTS.unifi.label : VIEW_BY_ID[id]?.label || id);
+const itemIcon = (id) => (id === "unifi" ? PARENTS.unifi.icon : VIEW_BY_ID[id]?.icon || "dot");
+const gid = (label) => label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 20) || "group";
+
+function defaultGroups() {
+  const groups = [];
+  for (const v of VIEWS) {
+    if (v.group === "_alerts") continue;
+    let g = groups.find((x) => x.label === v.group);
+    if (!g) groups.push((g = { id: gid(v.group), label: v.group, items: [] }));
+    const item = v.parent || v.id;
+    if (!g.items.includes(item)) g.items.push(item);
+  }
+  return groups;
+}
+
+function navModel() {
+  const sb = state.data?.sidebar || {};
+  const groups = (sb.groups?.length ? sb.groups : defaultGroups()).map((g) => ({ ...g, items: [...g.items] }));
+  const placed = new Set(groups.flatMap((g) => g.items));
+  for (const dg of defaultGroups()) {
+    for (const it of dg.items) {
+      if (placed.has(it)) continue;
+      let g = groups.find((x) => x.label === dg.label);
+      if (!g) groups.push((g = { id: `${dg.id}-${groups.length}`, label: dg.label, items: [] }));
+      g.items.push(it);
+      placed.add(it);
+    }
+  }
+  return { groups, children: sb.children?.unifi || [...UNIFI_KIDS], hidden: { ...(sb.hidden || {}) }, shown: [...(sb.shown || [])] };
+}
+
+// "on" | "hide" | "off" | "setup" (not connected yet, so hidden until you add it)
+function pageState(id, m = navModel()) {
+  if (m.hidden[id]) return m.hidden[id];
+  if (UNIFI_KIDS.includes(id) && m.hidden.unifi) return m.hidden.unifi;
+  if (id === "unifi") return UNIFI_KIDS.some((k) => pageState(k, m) === "on") ? "on" : "setup";
+  const needs = NEEDS[id];
+  if (!needs || m.shown.includes(id)) return "on";
+  const conf = state.data?.configured || [];
+  return needs.some((n) => conf.includes(n)) ? "on" : "setup";
+}
+const visible = (id, m) => pageState(id, m) === "on";
+
 function renderNav() {
+  if (state.customizing) { renderNavEdit(); return; }
   const alerts = state.data?.alerts || [];
   const nav = $("nav");
   nav.replaceChildren();
-  let group = null;
-  const shownParents = new Set();
+  const m = navModel();
   const badge = (list) => {
     if (!list.length) return null;
     const crit = list.some((a) => a.level === "critical");
     return h("span", { class: `count ${crit ? "" : "warn"}`, text: list.length });
   };
-  const mineOf = (v) => (v.id === "alerts" ? alerts : alerts.filter((a) => (v.src || []).includes(a.source)));
-  for (const v of VIEWS) {
-    if (v.id === "updates") {
-      const ups = state.data?.updates || [];
-      nav.append(h("a", { href: "#updates", class: `nav-alerts nav-updates ${ups.length ? "has" : "clear"} ${state.view === "updates" ? "active" : ""}`,
-        title: ups.length ? `${ups.length} update${ups.length === 1 ? "" : "s"} available` : "Everything up to date" },
-        icon("download"), h("span", { text: "Updates" }),
-        ups.length ? h("span", { class: "alert-count", text: ups.length > 99 ? "99+" : ups.length }) : h("span", { class: "alert-ok", text: "0" })));
-      continue;
-    }
-    if (v.id === "alerts") {
-      const crit = alerts.some((a) => a.level === "critical");
-      const tone = !alerts.length ? "clear" : crit ? "crit" : "warn";
-      nav.append(h("div", { class: "nav-sep" }));
-      nav.append(h("a", { href: "#alerts", class: `nav-alerts ${tone} ${state.view === "alerts" ? "active" : ""}`,
-        title: alerts.length ? `${alerts.length} open alert${alerts.length === 1 ? "" : "s"}` : "No alerts" },
-        icon(crit ? "octagon" : alerts.length ? "alert" : "bell"), h("span", { text: "Alerts" }),
-        alerts.length ? h("span", { class: "alert-count", text: alerts.length > 99 ? "99+" : alerts.length }) : h("span", { class: "alert-ok", text: "0" })));
-      continue;
-    }
-    if (v.group !== group) { group = v.group; nav.append(h("div", { class: "nav-label", text: group })); }
-    if (v.parent && !shownParents.has(v.parent)) {
-      shownParents.add(v.parent);
-      const p = PARENTS[v.parent];
-      const kids = VIEWS.filter((x) => x.parent === v.parent);
-      const isOpen = state.open[v.parent] !== false || kids.some((k) => k.id === state.view);
+  const mineOf = (v) => alerts.filter((a) => (v.src || []).includes(a.source));
+  const link = (v, sub = false) => h("a", { href: `#${v.id}`, class: `${state.view === v.id ? "active" : ""} ${sub ? "sub" : ""}` },
+    icon(v.icon), h("span", { text: v.label }), badge(mineOf(v)));
+  for (const g of m.groups) {
+    const items = g.items.filter((id) => visible(id, m));
+    if (!items.length) continue;
+    nav.append(h("div", { class: "nav-label", text: g.label }));
+    for (const id of items) {
+      if (id !== "unifi") { nav.append(link(VIEW_BY_ID[id])); continue; }
+      const kids = m.children.filter((k) => visible(k, m)).map((k) => VIEW_BY_ID[k]);
+      const isOpen = state.open.unifi !== false || kids.some((k) => k.id === state.view);
       const childActive = kids.some((k) => k.id === state.view);
       nav.append(h("button", {
         class: `nav-parent ${isOpen ? "open" : ""} ${childActive ? "has-active" : ""}`, type: "button",
         "aria-expanded": isOpen ? "true" : "false",
         onclick: () => {
-          state.open[v.parent] = !isOpen;
+          state.open.unifi = !isOpen;
           try { localStorage.setItem("hd-nav", JSON.stringify(state.open)); } catch (e) { /* ignore */ }
           renderNav();
         },
-      }, icon(p.icon), h("span", { text: p.label }), isOpen ? null : badge(kids.flatMap(mineOf)), icon("chevron", "chev")));
+      }, icon(PARENTS.unifi.icon), h("span", { text: PARENTS.unifi.label }), isOpen ? null : badge(kids.flatMap(mineOf)), icon("chevron", "chev")));
+      if (isOpen) kids.forEach((k) => nav.append(link(k, true)));
     }
-    if (v.parent && !(state.open[v.parent] !== false || VIEWS.some((k) => k.parent === v.parent && k.id === state.view))) continue;
-    nav.append(h("a", { href: `#${v.id}`, class: `${state.view === v.id ? "active" : ""} ${v.parent ? "sub" : ""}` },
-      icon(v.icon), h("span", { text: v.label }), badge(mineOf(v))));
   }
+  // Alerts and Updates always stay at the bottom.
+  const crit = alerts.some((a) => a.level === "critical");
+  const tone = !alerts.length ? "clear" : crit ? "crit" : "warn";
+  nav.append(h("div", { class: "nav-sep" }));
+  nav.append(h("a", { href: "#alerts", class: `nav-alerts ${tone} ${state.view === "alerts" ? "active" : ""}`,
+    title: alerts.length ? `${alerts.length} open alert${alerts.length === 1 ? "" : "s"}` : "No alerts" },
+    icon(crit ? "octagon" : alerts.length ? "alert" : "bell"), h("span", { text: "Alerts" }),
+    alerts.length ? h("span", { class: "alert-count", text: alerts.length > 99 ? "99+" : alerts.length }) : h("span", { class: "alert-ok", text: "0" })));
+  const ups = state.data?.updates || [];
+  nav.append(h("a", { href: "#updates", class: `nav-alerts nav-updates ${ups.length ? "has" : "clear"} ${state.view === "updates" ? "active" : ""}`,
+    title: ups.length ? `${ups.length} update${ups.length === 1 ? "" : "s"} available` : "Everything up to date" },
+    icon("download"), h("span", { text: "Updates" }),
+    ups.length ? h("span", { class: "alert-count", text: ups.length > 99 ? "99+" : ups.length }) : h("span", { class: "alert-ok", text: "0" })));
 }
+
+/* ---------- customise mode: drag pages and groups, rename, hide / turn off, add back */
+async function saveSidebar(m) {
+  const body = m === null ? {} : { groups: m.groups.map((g) => ({ id: g.id, label: g.label, items: g.items })),
+    children: { unifi: m.children }, hidden: m.hidden, shown: m.shown };
+  try {
+    const r = await fetch("/api/sidebar", { method: "POST", credentials: "same-origin", headers: jsonHeaders, body: JSON.stringify(body) });
+    if (r.status === 401) { location.replace(`/login?reason=${signOutReason()}`); return; }
+    const res = await r.json();
+    state.data.sidebar = res.sidebar;
+    state.navMsg = res.saved ? "Saved" : "Saved until restart (data folder is read-only)";
+  } catch (e) {
+    state.navMsg = "Could not save, check the connection";
+  }
+  renderNav();
+  render();
+  const turnedOff = Object.values(body.hidden || {}).includes("off");
+  if (turnedOff || m === null) load(true); // stop/start polling right away
+}
+
+function toggleCustomize(on = !state.customizing) {
+  state.customizing = on;
+  state.navMsg = "";
+  state.navMenu = null;
+  state.navReset = false;
+  document.body.classList.toggle("customizing", on);
+  renderNav();
+}
+
+function removeItem(id, mode) {
+  const m = navModel();
+  m.hidden[id] = mode;
+  m.shown = m.shown.filter((x) => x !== id);
+  if (id === "unifi") UNIFI_KIDS.forEach((k) => delete m.hidden[k]);
+  state.navMenu = null;
+  saveSidebar(m);
+}
+
+function addItem(id) {
+  const m = navModel();
+  delete m.hidden[id];
+  if (UNIFI_KIDS.includes(id) && m.hidden.unifi) {      // bring the parent back, keep the other children as they were
+    const mode = m.hidden.unifi;
+    delete m.hidden.unifi;
+    UNIFI_KIDS.filter((k) => k !== id && pageState(k, { ...m, hidden: m.hidden }) === "on").forEach((k) => { m.hidden[k] = mode; });
+  }
+  if (!m.shown.includes(id)) m.shown.push(id);
+  if (id === "unifi") UNIFI_KIDS.forEach((k) => { delete m.hidden[k]; if (!m.shown.includes(k)) m.shown.push(k); });
+  saveSidebar(m);
+}
+
+function readNavDom() {
+  const m = navModel();
+  m.groups = [...$("nav").querySelectorAll(".nav-edit-group")].map((g) => ({
+    id: g.dataset.gid, label: g.querySelector(".nav-edit-name").value.trim() || "Group",
+    items: [...g.querySelectorAll(":scope > .nav-edit-list > .nav-edit-row")].map((r) => r.dataset.item),
+  }));
+  // Pages that are hidden aren't in the DOM: keep them in their current group so they come back there.
+  const old = navModel();
+  for (const og of old.groups) {
+    for (const it of og.items) {
+      if (m.groups.some((g) => g.items.includes(it))) continue;
+      (m.groups.find((g) => g.id === og.id) || m.groups[0])?.items.push(it);
+    }
+  }
+  const kids = [...$("nav").querySelectorAll(".nav-edit-kids > .nav-edit-row")].map((r) => r.dataset.item);
+  m.children = [...kids, ...old.children.filter((k) => !kids.includes(k))];
+  return m;
+}
+
+function renderNavEdit() {
+  const nav = $("nav");
+  const m = navModel();
+  const ownsTxt = (id) => (OWNS[id] || []).length;
+  const menu = (id) => {
+    if (state.navMenu !== id) return null;
+    const off = ownsTxt(id);
+    const usedBy = { unifi: "", compute: " VMs and Drive use Proxmox data too.", backups: " VMs and Drive use backup data too.",
+      network: " Drive uses UniFi data too." }[id] || "";
+    return h("div", { class: "nav-edit-menu" },
+      h("button", { type: "button", class: "btn small ghost", onclick: () => removeItem(id, "hide") },
+        icon("eyeoff"), h("span", {}, h("b", { text: "Hide from the menu" }), h("small", { text: "Alerts, updates and Overview tiles keep working." }))),
+      off ? h("button", { type: "button", class: "btn small ghost", onclick: () => removeItem(id, "off") },
+        icon("power"), h("span", {}, h("b", { text: "Turn off" }), h("small", { text: `Stop checking it: no data, alerts or updates.${usedBy}` }))) : null,
+      h("button", { type: "button", class: "btn small ghost cancel", text: "Cancel", onclick: () => { state.navMenu = null; renderNav(); } }));
+  };
+  const row = (id, kid = false) => {
+    const kids = id === "unifi" ? h("div", { class: "nav-edit-kids" },
+      ...m.children.filter((k) => visible(k, m)).map((k) => row(k, true))) : null;
+    return h("div", { class: `nav-edit-row ${kid ? "kid" : ""}`, "data-item": id },
+      h("div", { class: "nav-edit-line" },
+        h("span", { class: "drag-h", title: "Drag to move", "data-drag": kid ? "kid" : "item" }, icon("grip")),
+        icon(itemIcon(id)), h("span", { class: "nav-edit-label", text: itemLabel(id) }),
+        id === "overview" ? null : h("button", { type: "button", class: "nav-edit-x", title: `Remove ${itemLabel(id)}`, "aria-label": `Remove ${itemLabel(id)}`,
+          onclick: () => { state.navMenu = state.navMenu === id ? null : id; renderNav(); } }, icon("x"))),
+      menu(id), kids);
+  };
+  const groups = m.groups.map((g) => {
+    const items = g.items.filter((id) => visible(id, m));
+    const name = h("input", { class: "nav-edit-name", value: g.label, maxlength: "24", "aria-label": "Group name" });
+    name.addEventListener("change", () => saveSidebar(readNavDom()));
+    name.addEventListener("keydown", (e) => { if (e.key === "Enter") name.blur(); });
+    const empty = !g.items.length;
+    return h("div", { class: "nav-edit-group", "data-gid": g.id },
+      h("div", { class: "nav-edit-head" },
+        h("span", { class: "drag-h", title: "Drag to move the group", "data-drag": "group" }, icon("grip")), name,
+        empty ? h("button", { type: "button", class: "nav-edit-x", title: "Delete empty group", "aria-label": "Delete empty group",
+          onclick: () => { const mm = readNavDom(); mm.groups = mm.groups.filter((x) => x.id !== g.id); saveSidebar(mm); } }, icon("x")) : null),
+      h("div", { class: "nav-edit-list", "data-gid": g.id }, ...items.map((id) => row(id)),
+        items.length ? null : h("div", { class: "nav-edit-empty", text: "Drag pages here" })));
+  });
+  const hiddenList = ["unifi", ...UNIFI_KIDS, ...m.groups.flatMap((g) => g.items).filter((x) => x !== "unifi")]
+    .filter((id, i, a) => a.indexOf(id) === i && id !== "overview")
+    .filter((id) => !visible(id, m) && !(UNIFI_KIDS.includes(id) && !visible("unifi", m)));
+  const tag = { hide: "hidden", off: "turned off", setup: "not set up" };
+  const addNew = h("button", { type: "button", class: "btn small ghost", onclick: () => {
+    const mm = readNavDom();
+    let n = 1;
+    while (mm.groups.some((g) => g.id === `group-${n}`)) n += 1;
+    mm.groups.push({ id: `group-${n}`, label: "New group", items: [] });
+    saveSidebar(mm);
+  } }, icon("plus"), h("span", { text: "New group" }));
+  const reset = h("button", { type: "button", class: `btn small ghost ${state.navReset ? "danger" : ""}`,
+    text: state.navReset ? "Click again to reset" : "Reset to default",
+    onclick: () => { if (state.navReset) { state.navReset = false; saveSidebar(null); } else { state.navReset = true; renderNav(); } } });
+  nav.replaceChildren(
+    h("div", { class: "nav-edit-top" }, h("b", { text: "Customize sidebar" }),
+      h("button", { type: "button", class: "btn small", text: "Done", onclick: () => toggleCustomize(false) })),
+    h("p", { class: "nav-edit-hint", text: "Drag pages and groups to reorder. Rename a group by clicking its name." }),
+    h("div", { class: "nav-edit-groups" }, ...groups),
+    h("div", { class: "nav-edit-actions" }, addNew, reset),
+    hiddenList.length ? h("div", { class: "nav-label", text: "Add a section" }) : null,
+    ...hiddenList.map((id) => h("div", { class: "nav-edit-add" }, icon(itemIcon(id)),
+      h("span", { class: "nav-edit-label", text: itemLabel(id) }), h("span", { class: `tag ${pageState(id, m)}`, text: tag[pageState(id, m)] }),
+      h("button", { type: "button", class: "nav-edit-plus", title: `Add ${itemLabel(id)}`, "aria-label": `Add ${itemLabel(id)}`,
+        onclick: () => addItem(id) }, icon("plus")))),
+    state.navMsg ? h("div", { class: "nav-edit-msg", role: "status", text: state.navMsg }) : null);
+}
+
+// Pointer-based dragging in customise mode (works with mouse, pen and touch).
+let navDrag = null;
+document.addEventListener("pointerdown", (e) => {
+  if (!state.customizing || e.button !== 0) return;
+  const handle = e.target.closest("#nav [data-drag]");
+  if (!handle) return;
+  const kind = handle.dataset.drag;
+  const el = handle.closest(kind === "group" ? ".nav-edit-group" : ".nav-edit-row");
+  if (!el) return;
+  e.preventDefault();
+  navDrag = { kind, el, moved: false };
+  el.classList.add("dragging");
+});
+document.addEventListener("pointermove", (e) => {
+  if (!navDrag) return;
+  const under = document.elementFromPoint(e.clientX, e.clientY);
+  if (!under) return;
+  const { kind, el } = navDrag;
+  const place = (target, container) => {
+    const r = target.getBoundingClientRect();
+    container.insertBefore(el, e.clientY > r.top + r.height / 2 ? target.nextSibling : target);
+    navDrag.moved = true;
+  };
+  if (kind === "group") {
+    const g = under.closest(".nav-edit-group");
+    if (g && g !== el) place(g, g.parentElement);
+  } else if (kind === "kid") {
+    const r = under.closest(".nav-edit-kids > .nav-edit-row");
+    if (r && r !== el && r.parentElement === el.parentElement) place(r, r.parentElement);
+  } else {
+    const r = under.closest(".nav-edit-list > .nav-edit-row");
+    if (r && r !== el && !el.contains(r)) { place(r, r.parentElement); return; }
+    const list = under.closest(".nav-edit-list") || under.closest(".nav-edit-group")?.querySelector(".nav-edit-list");
+    if (list && el.parentElement !== list && !list.querySelector(":scope > .nav-edit-row")) {
+      list.querySelector(".nav-edit-empty")?.remove();
+      list.append(el);
+      navDrag.moved = true;
+    }
+  }
+});
+document.addEventListener("pointerup", () => {
+  if (!navDrag) return;
+  navDrag.el.classList.remove("dragging");
+  const moved = navDrag.moved;
+  navDrag = null;
+  if (moved) saveSidebar(readNavDom());
+});
 
 function tickUpdated() {
   const el = $("updated");
@@ -289,11 +528,91 @@ function recordHistory() {
 
 const src = (name) => state.data?.sources?.[name]?.data || null;
 
+/* ---------- setup guides for sections that aren't connected yet */
+const README = "https://github.com/ojplayerone/labsight#";
+const GUIDES = {
+  proxmox: { title: "Connect Proxmox VE", anchor: "read-only-credentials-for-each-source", steps: [
+    "In Proxmox: Datacenter → Permissions → Users → Add: dashboard@pve (realm Proxmox VE, no password needed).",
+    "API Tokens → Add: user dashboard@pve, token ID dash, Privilege Separation on. Copy the secret.",
+    "Permissions → Add both the user and the token on path / with role PVEAuditor (read-only)."],
+    config: "proxmox:\n  url: https://<PROXMOX_IP>:8006\n  token: ${PROXMOX_TOKEN}\n  verify_tls: false",
+    env: "PROXMOX_TOKEN=dashboard@pve!dash=<SECRET>" },
+  pbs: { title: "Connect Proxmox Backup Server", anchor: "read-only-credentials-for-each-source", steps: [
+    "In PBS: Configuration → Access Control → User Management → Add: dashboard@pbs.",
+    "API Token → Add: user dashboard@pbs, token name dash. Copy the secret.",
+    "Permissions → Add for the user and the token: DatastoreAudit on /datastore, and Audit on / with Propagate off."],
+    config: "pbs:\n  url: https://<PBS_IP>:8007\n  token: ${PBS_TOKEN}\n  verify_tls: false",
+    env: "PBS_TOKEN=dashboard@pbs!dash:<SECRET>" },
+  portainer: { title: "Connect Portainer", anchor: "read-only-credentials-for-each-source", steps: [
+    "In Portainer: Administration → Users → Add a standard (non-admin) user dashboard.",
+    "Environments → open your environment → give the dashboard user access.",
+    "For each stack: Access control → Restricted → add dashboard (a standard user only sees shared stacks).",
+    "Log in as dashboard → My account → Access tokens → Add. Copy the token. Repeat per Portainer instance."],
+    config: "portainer:\n  - name: docker-host\n    url: https://<PORTAINER_IP>:9443\n    api_key: ${PORTAINER1_API_KEY}\n    verify_tls: false",
+    env: "PORTAINER1_API_KEY=<TOKEN>" },
+  unifi: { title: "Connect UniFi", anchor: "read-only-credentials-for-each-source", steps: [
+    "In UniFi Network: Settings → Integrations (Control Plane) → Create API Key. One key covers Network and Protect.",
+    "The key carries the rights of the admin who made it; Labsight only reads. Keep it in .env only."],
+    config: "unifi:\n  url: https://<CONSOLE_IP>\n  api_key: ${UNIFI_API_KEY}\n  verify_tls: false\n  site: default",
+    env: "UNIFI_API_KEY=<KEY>" },
+  protect: { title: "Connect UniFi Protect", anchor: "read-only-credentials-for-each-source", steps: [
+    "Protect uses the UniFi console and API key from the unifi: section. Set that up first.",
+    "Then add an empty protect: section."],
+    config: "protect: {}", env: "" },
+  homeassistant: { title: "Connect Home Assistant", anchor: "home-assistant-push", steps: [
+    "Create a shared secret on the Labsight host: docker compose run --rm --no-deps dashboard python -m app.cli push-secret",
+    "In Home Assistant, save deploy/homeassistant/labsight.yaml as /config/packages/labsight.yaml and load packages in configuration.yaml.",
+    "Add labsight_push_url and labsight_push_auth to Home Assistant's secrets.yaml, check the configuration and restart.",
+    "Labsight then needs no Home Assistant account or token at all."],
+    config: "homeassistant:\n  url: http://<HA_IP>:8123\n  push_token: ${HA_PUSH_TOKEN}\n  push_from: [<HA_IP>/32]",
+    env: "HA_PUSH_TOKEN=<SECRET FROM push-secret>" },
+  github: { title: "Connect GitHub", anchor: "read-only-credentials-for-each-source", steps: [
+    "On GitHub: Settings → Developer settings → Fine-grained tokens → Generate new token.",
+    "Repository access: Only select repositories. Permissions, all Read-only: Actions, Contents, Dependabot alerts, Metadata, Pull requests."],
+    config: "github:\n  token: ${GITHUB_TOKEN}\n  repos: [<you>/<repo>]", env: "GITHUB_TOKEN=<github_pat_...>" },
+  services: { title: "Add your services", anchor: "configuration-reference", steps: [
+    "List the web apps you want as tiles with an up/down check. No token needed."],
+    config: "services:\n  - { name: Proxmox, url: \"https://<IP>:8006\", group: Infrastructure, icon: server }\n  - { name: Jellyfin, url: \"http://<IP>:8096\", group: Media, icon: play }",
+    env: "" },
+};
+
+function setupGuide(name, label) {
+  const g = GUIDES[name];
+  if (!g) return h("div", { class: "banner info" }, icon("link"), h("span", { text: `${label} is not connected yet.` }));
+  const copy = (txt) => {
+    const b = h("button", { type: "button", class: "btn small ghost", text: "Copy" });
+    b.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(txt); b.textContent = "Copied"; } catch (e) { b.textContent = "Select and copy"; }
+      setTimeout(() => { b.textContent = "Copy"; }, 1500);
+    });
+    return b;
+  };
+  const block = (title, txt, file) => h("div", { class: "guide-block" },
+    h("div", { class: "guide-block-head" }, h("b", { text: title }), h("span", { class: "sub", text: file }), copy(txt)),
+    h("pre", { class: "code", text: txt }));
+  return h("div", { class: "card guide" },
+    h("div", { class: "card-title" }, icon("link"), g.title, h("span", { class: "sub right", text: "not connected yet" })),
+    h("p", { class: "muted", text: `Labsight only reads. Create a read-only credential, then add it on the server. Secrets go in .env and never into config.yaml, the browser or git.` }),
+    h("ol", { class: "guide-steps" }, ...g.steps.map((t) => h("li", { text: t }))),
+    block("config/config.yaml", g.config, "add this section"),
+    g.env ? block(".env", g.env, "add this line (the file is chmod 600)") : null,
+    h("div", { class: "guide-block" }, h("b", { text: "Apply" }), h("pre", { class: "code", text: "docker compose up -d" })),
+    h("p", { class: "muted" }, "Full details: ", h("a", { href: README + g.anchor, target: "_blank", rel: "noopener noreferrer", text: "README" }),
+      ". Don't need this section? Remove it with Customize sidebar."));
+}
+
 function banner(name, label) {
   const s = state.data?.sources?.[name];
   if (!s) {
-    return h("div", { class: "banner info" }, icon("link"),
-      h("span", {}, `${label} is not connected yet. Add a `, h("code", { text: `${name}:` }), " section to config.yaml."));
+    const conf = (state.data?.configured || []).includes(name);
+    if (conf) {
+      return h("div", { class: "banner info" }, icon("power"),
+        h("span", { text: `${label} is turned off in the sidebar. Use Customize sidebar → Add a section to turn it back on.` }));
+    }
+    if (state.view === "overview") {
+      return h("div", { class: "banner info" }, icon("link"), h("span", { text: `${label} is not connected yet.` }));
+    }
+    return setupGuide(name, label);
   }
   if (!s.ok) {
     return h("div", { class: "banner crit" }, icon("octagon"),

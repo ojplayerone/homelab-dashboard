@@ -5,6 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-07
+
+### Added
+- **Customize sidebar**: drag pages within and between groups, drag whole groups, reorder UniFi's sub-pages, rename/add/delete groups. Stored on the server (`sidebar.json` in the `dash_data` volume), so every device shows the same.
+- **Remove a section** two ways: *Hide from the menu* (alerts, updates and Overview tiles keep working) or *Turn off* (Labsight stops polling it: no data, alerts or updates).
+- **Add a section** back, including ones that aren't connected yet: their page shows a **setup guide** with the read-only credential to create and copy-ready `config.yaml` / `.env` lines.
+- New installs only show sections that are set up in `config.yaml`; the rest are one click away under *Add a section*.
+
 ## [1.3.1] - 2026-12-07
 
 ### Fixed
@@ -111,7 +119,8 @@ Tested on a real lab: 3-node Proxmox VE cluster, PBS, two Portainer CE instances
 - Demo mode with generic sample data.
 - Dependabot for pip, Docker and GitHub Actions; CI with lint, tests and Docker build.
 
-[Unreleased]: https://github.com/ojplayerone/labsight/compare/v1.3.1...HEAD
+[Unreleased]: https://github.com/ojplayerone/labsight/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/ojplayerone/labsight/compare/v1.3.1...v1.4.0
 [1.3.1]: https://github.com/ojplayerone/labsight/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/ojplayerone/labsight/compare/v1.2.2...v1.3.0
 [1.2.2]: https://github.com/ojplayerone/labsight/compare/v1.2.1...v1.2.2
