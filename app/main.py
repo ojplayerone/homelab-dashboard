@@ -109,6 +109,20 @@ async def logout(request: Request) -> Response:
     return resp
 
 
+@app.get("/api/session")
+async def session_status(request: Request) -> dict:
+    """Idle/expiry status. Reading it does not count as activity."""
+    sess = auth.get_session(request.cookies.get(auth.COOKIE_NAME))
+    return auth.session_info(sess) if sess else {}
+
+
+@app.post("/api/activity")
+async def session_activity(request: Request) -> dict:
+    """Called by the page (throttled) when the user moves, clicks, types or scrolls."""
+    sess = auth.touch(request.cookies.get(auth.COOKIE_NAME))
+    return auth.session_info(sess) if sess else {}
+
+
 @app.get("/api/login-info")
 async def login_info() -> dict:
     return {"otp": bool(settings.totp_secret), "site": lab.get("site_name") or "Home Lab", "demo": settings.demo}

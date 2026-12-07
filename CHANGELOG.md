@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **Pulse** connector, config section and alert source. Proxmox data comes straight from the Proxmox API, so Pulse added nothing the dashboard needs.
 
 ### Added
+- **Idle sign-out** (`DASH_IDLE_MINUTES`, default 15, `0` = off). Only real input (mouse, keyboard, touch, scroll) counts as activity; background refreshes don't. A warning with **Stay signed in** appears a minute before, the server enforces the limit even if the tab is asleep, and the login page says why you were signed out. Activity in any open tab keeps the session alive.
 - **UniFi → Network** details: per-device CPU, RAM, uptime, firmware (with update flag), uplink and traffic; switch port map with speed and PoE; AP radios with channel, width and retry rate; networks (VLANs), Wi-Fi networks and a searchable client list.
 - **UniFi → Protect** details: camera snapshots (proxied through the dashboard and cached, only for known camera IDs), smart and audio detection, climate readings, signal strength, lights, chimes and sirens; alerts for sounding sirens, leaks, tampering and alarm breaches.
 - **Notes** can be created, edited and deleted in the dashboard (**+ New note**, Edit, Delete with confirmation) with a Markdown preview and Ctrl+S to save. Names and folders are validated and notes are limited to 1 MB. The notes folder must be writable by the app (see README).

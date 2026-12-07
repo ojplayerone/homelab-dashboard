@@ -22,6 +22,14 @@ if (location.protocol !== "https:" && !["localhost", "127.0.0.1"].includes(locat
   $("lock-note").style.color = "var(--crit)";
 }
 
+const REASONS = {
+  idle: "You were signed out after a period of inactivity.",
+  expired: "Your session ended. Please sign in again.",
+};
+const reason = new URLSearchParams(location.search).get("reason");
+if (REASONS[reason]) { $("notice").textContent = REASONS[reason]; $("notice").classList.remove("hidden"); }
+history.replaceState(null, "", "/login");
+
 fetch("/api/login-info").then((r) => r.json()).then((info) => {
   if (info.otp) $("otp-field").classList.remove("hidden");
   if (info.site) { $("site-name").textContent = info.site; document.title = `Sign in · ${info.site}`; }

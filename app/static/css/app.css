@@ -526,3 +526,9 @@ details.pkgs td, details.pkgs th { padding: 6px 10px; }
 .note-preview { min-height: calc(100vh - 330px); padding: 4px 2px; }
 .note-actions { gap: 8px; }
 @media (max-width: 720px) { .note-fields { grid-template-columns: 1fr; } }
+
+/* idle sign-out */
+.form-notice { padding: 10px 12px; border-radius: 10px; background: var(--accent-soft); color: var(--accent); font-size: 12.5px; margin: 2px 0 12px; }
+.idle-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 1000; display: flex; align-items: center; gap: 14px;
+  padding: 12px 14px 12px 18px; border-radius: 14px; background: var(--surface); color: var(--text); border: 1px solid var(--warn);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .35); font-size: 13.5px; font-weight: 550; max-width: calc(100vw - 32px); }

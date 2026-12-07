@@ -33,7 +33,8 @@ _Screenshots use the built-in demo data (`DASH_DEMO=true`)._
 - **Network allow-list.** Caddy answers only `DASH_ALLOWED_NETS` (default: private ranges, so LAN + VPN). Don't port-forward or tunnel it.
 - **Login.**
   - One owner account. The password is stored only as an **argon2** hash, with optional **TOTP** 2FA.
-  - Sessions are server-side, in **HttpOnly + Secure + SameSite=Strict** cookies, and expire after 12 h. A restart logs everyone out.
+  - Sessions are server-side, in **HttpOnly + Secure + SameSite=Strict** cookies, and expire after 12 h (`DASH_SESSION_HOURS`). A restart logs everyone out.
+  - **Idle sign-out:** after `DASH_IDLE_MINUTES` (default 15) without mouse, keyboard, touch or scroll input the session ends on the server, and the page warns you a minute before. The page's auto-refresh does not count as activity, so a dashboard left open on a screen signs itself out. Set it to `0` to turn this off (for example for a wall display).
   - **5 failed logins** from one IP lock that IP out for 15 minutes.
 - **Hardened page.**
   - Strict **Content-Security-Policy**: no inline scripts, no CDNs, no external fonts.

@@ -194,3 +194,22 @@ def test_github_repo_without_workflows():
     finally:
         github.get_json = orig
     assert out["ci"] is None and out["release"] is None and out["open_prs"] == 0
+
+
+def test_idle_timeout(client, monkeypatch):
+    """Polling does not keep a session alive; only /api/activity does."""
+    login(client)
+    s = client.get("/api/session").json()
+    assert s["idle_seconds"] == int(auth.settings.idle_minutes * 60) > 0
+    assert 0 < s["idle_remaining"] <= s["idle_seconds"]
+
+    hdr = {"X-Requested-With": "homelab-dashboard"}
+    start = auth.time.time()
+    monkeypatch.setattr(auth.time, "time", lambda: start + s["idle_seconds"] - 5)
+    assert client.get("/api/data").status_code == 200          # polling: still in, but not extended
+    assert client.post("/api/activity", headers=hdr).status_code == 200  # user activity: extended
+    monkeypatch.setattr(auth.time, "time", lambda: start + s["idle_seconds"] + 30)
+    assert client.get("/api/data").status_code == 200          # alive thanks to the activity
+    monkeypatch.setattr(auth.time, "time", lambda: start + 2 * s["idle_seconds"])
+    assert client.get("/api/data").status_code == 401          # idle too long: signed out
+    assert client.get("/api/session").status_code == 401

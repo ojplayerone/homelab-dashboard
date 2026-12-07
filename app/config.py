@@ -30,6 +30,8 @@ class Settings:
     display_name: str = field(default_factory=lambda: os.environ.get("DASH_DISPLAY_NAME", "").strip().strip('"'))
     totp_secret: str = field(default_factory=lambda: os.environ.get("DASH_TOTP_SECRET", "").strip())
     session_hours: float = field(default_factory=lambda: float(os.environ.get("DASH_SESSION_HOURS", "12")))
+    # Sign out after this many minutes without mouse/keyboard/touch activity (0 = off).
+    idle_minutes: float = field(default_factory=lambda: max(0.0, float(os.environ.get("DASH_IDLE_MINUTES", "15"))))
     cookie_secure: bool = field(default_factory=lambda: _env_bool("DASH_COOKIE_SECURE", True))
     demo: bool = field(default_factory=lambda: _env_bool("DASH_DEMO", False))
     config_path: Path = field(default_factory=lambda: Path(os.environ.get("DASH_CONFIG", "/config/config.yaml")))

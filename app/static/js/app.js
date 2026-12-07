@@ -1,4 +1,5 @@
 import { icon, hasIcon } from "./icons.js";
+import { signOutReason, startIdleWatch } from "./idle.js";
 
 /* ============================================================ helpers */
 const $ = (id) => document.getElementById(id);
@@ -178,7 +179,7 @@ async function load(force = false) {
   $("refresh-btn").classList.add("spin");
   try {
     const r = await fetch(`/api/data${force ? "?force=true" : ""}`, { credentials: "same-origin" });
-    if (r.status === 401) { location.replace("/login"); return; }
+    if (r.status === 401) { location.replace(`/login?reason=${signOutReason()}`); return; }
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     state.data = await r.json();
     state.lastOk = state.data.generated;
@@ -1092,7 +1093,7 @@ VIEW_FN.updates = () => {
 /* ---------------------------------------------------------- notes */
 async function loadNotes() {
   const r = await fetch(`/api/notes?q=${encodeURIComponent(state.q.notes)}`);
-  if (r.status === 401) { location.replace("/login"); return; }
+  if (r.status === 401) { location.replace(`/login?reason=${signOutReason()}`); return; }
   const data = await r.json();
   state.notes = data.notes;
   state.notesWritable = !!data.writable;
@@ -1275,4 +1276,5 @@ load();
   setTimeout(async () => { if (!document.hidden) await load(); poll(); }, 1000 * (state.data?.refresh || 30));
 })();
 setInterval(tickUpdated, 1000);
+startIdleWatch();
 document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });

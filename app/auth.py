@@ -1,5 +1,9 @@
 """Single-owner authentication: argon2 password, optional TOTP, server-side sessions,
-login rate limiting. Sessions live in memory, so a container restart logs you out."""
+login rate limiting. Sessions live in memory, so a container restart logs you out.
+
+Sessions end at the absolute limit (DASH_SESSION_HOURS) or after DASH_IDLE_MINUTES without
+user activity. Only POST /api/activity (sent by the page on mouse/keyboard/touch input) and
+login count as activity; the page's background polling never keeps a session alive."""
 from __future__ import annotations
 
 import hmac
@@ -28,6 +32,7 @@ LOCK_SECONDS = 15 * 60
 class Session:
     user: str
     expires: float
+    last_active: float
 
 
 _sessions: dict[str, Session] = {}
@@ -36,8 +41,17 @@ _locked_until: dict[str, float] = {}
 
 
 def _prune(now: float) -> None:
-    for token in [t for t, s in _sessions.items() if s.expires < now]:
+    for token in [t for t, s in _sessions.items() if _ended(s, now)]:
         _sessions.pop(token, None)
+
+
+def idle_seconds() -> int:
+    return int(settings.idle_minutes * 60)
+
+
+def _ended(sess: Session, now: float) -> bool:
+    idle = idle_seconds()
+    return sess.expires < now or (idle > 0 and now - sess.last_active > idle)
 
 
 def is_locked(ip: str) -> int:
@@ -80,7 +94,7 @@ def create_session(user: str) -> str:
     now = time.time()
     _prune(now)
     token = secrets.token_urlsafe(32)
-    _sessions[token] = Session(user=user, expires=now + settings.session_hours * 3600)
+    _sessions[token] = Session(user=user, expires=now + settings.session_hours * 3600, last_active=now)
     return token
 
 
@@ -90,10 +104,28 @@ def get_session(token: str | None) -> Session | None:
     sess = _sessions.get(token)
     if not sess:
         return None
-    if sess.expires < time.time():
+    if _ended(sess, time.time()):
         _sessions.pop(token, None)
         return None
     return sess
+
+
+def touch(token: str | None) -> Session | None:
+    """Record user activity on a live session."""
+    sess = get_session(token)
+    if sess:
+        sess.last_active = time.time()
+    return sess
+
+
+def session_info(sess: Session) -> dict:
+    now = time.time()
+    idle = idle_seconds()
+    return {
+        "idle_seconds": idle,
+        "idle_remaining": max(0, int(idle - (now - sess.last_active))) if idle else None,
+        "expires_in": max(0, int(sess.expires - now)),
+    }
 
 
 def destroy_session(token: str | None) -> None:
