@@ -5,7 +5,6 @@ import json
 
 import pytest
 
-import tests.test_smoke  # noqa: F401  (sets the demo environment before app.main is imported)
 from app import main
 
 TOKEN = "t" * 40
@@ -66,6 +65,6 @@ def test_security_data_only_when_enabled(client, monkeypatch):
 
 def test_session_cookie_not_needed_and_not_enough(client):
     # The API ignores the browser session: a logged-in cookie without the bearer token is refused.
-    from tests.test_smoke import login
-    login(client)
+    client.post("/api/login", json={"username": "tester", "password": "test-password-123"},
+                headers={"X-Requested-With": "homelab-dashboard"})
     assert client.get("/api/v1/summary").status_code == 401
