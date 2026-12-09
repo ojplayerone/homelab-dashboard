@@ -20,7 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from markdown_it import MarkdownIt
 from pydantic import BaseModel
 
-from . import auth, demo
+from . import auth, demo, summary
 from .config import load_lab_config, settings
 from .connectors import github, homeassistant, pbs, portainer, protect, proxmox, services, unifi, websites
 from .connectors.base import ConnectorError
@@ -29,7 +29,7 @@ log = logging.getLogger("labsight")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
 STATIC = Path(__file__).parent / "static"
-VERSION = "1.5.0"
+VERSION = "1.6.0"
 
 problems = settings.validate()
 if problems:
@@ -45,6 +45,7 @@ app = FastAPI(title="Labsight", docs_url=None, redoc_url=None, openapi_url=None)
 
 # ---------------------------------------------------------------- security headers
 PUSH_PATH = "/api/push/homeassistant"
+API_PATH = "/api/v1/summary"   # read-only machine API, own bearer token (see app/summary.py)
 
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
        "connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; "
@@ -54,7 +55,7 @@ CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' 
 @app.middleware("http")
 async def headers_and_auth(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
     path = request.url.path
-    push = path == PUSH_PATH  # authenticated by its own shared secret, not by a session
+    push = path in (PUSH_PATH, API_PATH)  # authenticated by their own bearer secrets, not by a session
     public = push or path in ("/login", "/api/login", "/api/login-info", "/healthz") or path.startswith("/static/")
     if not public and not auth.get_session(request.cookies.get(auth.COOKIE_NAME)):
         if path.startswith("/api/"):
@@ -615,6 +616,34 @@ _profile: dict = _load_profile()
 class ProfileBody(BaseModel):
     name: str = ""
     logo: str = DEFAULT_LOGO
+
+
+# ---------------------------------------------------------------- read-only machine API
+API_TOKEN = os.environ.get("DASH_API_TOKEN", "").strip()
+
+
+@app.get(API_PATH)
+async def api_summary(request: Request) -> Response:
+    """Curated, read-only lab summary for labsight-mcp and other machine clients.
+    Off (404) unless DASH_API_TOKEN is set. Optional source-IP allowlist: config.yaml api.from."""
+    cfg = lab.get("api") or {}
+    if len(API_TOKEN) < 32:
+        return JSONResponse({"detail": "not found"}, status_code=404)
+    ip = _client_ip(request)
+    if not _push_allowed(ip, cfg.get("from") or []):
+        log.warning("API request refused from %s (not in api.from)", ip)
+        return JSONResponse({"detail": "forbidden"}, status_code=403)
+    sent = request.headers.get("authorization", "")
+    if not hmac.compare_digest(sent.encode(), f"Bearer {API_TOKEN}".encode()):
+        log.warning("API request with a wrong token from %s", ip)
+        await asyncio.sleep(0.5)
+        return JSONResponse({"detail": "invalid token"}, status_code=401)
+    await _refresh(False)
+    return JSONResponse(summary.build(
+        _cache, _alerts(), _updates(),
+        site=lab.get("site_name") or ("Demo Lab" if settings.demo else "Home Lab"),
+        version=VERSION, include_security=bool(cfg.get("include_security", False)),
+    ))
 
 
 @app.get("/api/profile")

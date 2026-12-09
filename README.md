@@ -45,6 +45,7 @@ _Screenshots use the built-in demo data (`DASH_DEMO=true`)._
 - **Least privilege.**
   - Read-only API tokens everywhere (see below). The dashboard never changes anything.
   - Containers run read-only, drop all capabilities except the one Caddy's binary needs, use `no-new-privileges`, and the app runs as a non-root user.
+- **Machine API is opt-in and narrow.** `/api/v1/summary` is off unless you set `DASH_API_TOKEN`, is blocked at Caddy, and returns a curated summary without addresses or physical-security data (see [API](#read-only-api-for-ai-assistants)).
 - **Error messages are scrubbed.** Connector errors show only the HTTP status or error type, never headers or tokens.
 
 ## Install
@@ -253,6 +254,20 @@ websites:
 ```
 
 Alerts: a site that is down (critical), a certificate with less than 14 days left, a missing redirect, failing CI, a domain expiring within 30 days with auto-renew off, and (as info) missing security headers or Cloudflare data that the token can't read.
+
+## Read-only API (for AI assistants)
+
+`GET /api/v1/summary` returns a curated, read-only summary of the lab for [labsight-mcp](https://github.com/ojplayerone/labsight-mcp), which lets an AI assistant such as Claude answer "is my lab healthy?".
+
+1. Generate a token: `docker compose run --rm dashboard python -m app.cli api-token`
+2. Put `DASH_API_TOKEN=...` in `.env` and add the `api:` block to `config/config.yaml` (see the example).
+3. `docker compose up -d`. Without the token the endpoint answers 404.
+
+What it returns: cluster and node health, guests, storage use, failing replication, backup age per guest, datastore use, containers per host, UniFi devices and firmware, Home Assistant version and unavailable count, service checks, GitHub CI and Dependabot counts, website health, all alerts and pending updates.
+
+What it never returns: IP or MAC addresses, client lists, internal URLs, notes, tokens, camera snapshots. **UniFi Protect** (alarm state, sirens, sensors, cameras) is excluded unless `api.include_security: true`, because it tells an outsider when the house is empty or unprotected.
+
+Caddy answers 404 for `/api/v1/*`, so only containers on the Labsight Docker network can call it, and `api.from` can narrow that to one subnet.
 
 ## Customize the sidebar
 

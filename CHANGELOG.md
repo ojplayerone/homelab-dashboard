@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-09
+
+### Added
+- **Read-only machine API** `GET /api/v1/summary` for [labsight-mcp](https://github.com/ojplayerone/labsight-mcp) and other scripts: a curated summary of compute, backups, containers, network, Home Assistant health, services, GitHub, websites, alerts and updates.
+  - Off unless `DASH_API_TOKEN` is set (32+ characters). Bearer token, constant-time compare, optional source-IP allowlist (`api.from`).
+  - No IP or MAC addresses, client lists, internal URLs, notes or camera snapshots.
+  - Physical-security data (UniFi Protect alarm, sirens, sensors, cameras) is left out unless `api.include_security: true`.
+  - Caddy answers 404 for `/api/v1/*`, so the API is reachable only from the Docker network, never from the LAN.
+- `python -m app.cli api-token` generates the token.
+
 ## [1.5.0] - 2026-12-07
 
 ### Added

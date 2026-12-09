@@ -39,6 +39,17 @@ def push_secret() -> None:
     print(f'   labsight_push_auth: "Bearer {token}"')
 
 
+def api_token() -> None:
+    import secrets
+
+    token = secrets.token_urlsafe(32)
+    print("Read-only API token for labsight-mcp (use the same value in both places):\n")
+    print("1. Labsight .env:")
+    print(f"   DASH_API_TOKEN={token}\n")
+    print("2. labsight-mcp .env:")
+    print(f"   LABSIGHT_API_TOKEN={token}")
+
+
 def totp_setup() -> None:
     secret = pyotp.random_base32()
     uri = pyotp.TOTP(secret).provisioning_uri(name="owner", issuer_name="Labsight")
@@ -63,6 +74,8 @@ def main() -> None:
         hash_password()
     elif cmd == "totp-setup":
         totp_setup()
+    elif cmd == "api-token":
+        api_token()
     elif cmd == "push-secret":
         push_secret()
     elif cmd == "inspect":
@@ -70,7 +83,8 @@ def main() -> None:
 
         run(sys.argv[2] if len(sys.argv) > 2 else "")
     else:
-        sys.exit("usage: python -m app.cli [hash-password | totp-setup | push-secret | inspect unifi|protect]")
+        sys.exit("usage: python -m app.cli "
+                 "[hash-password | totp-setup | push-secret | api-token | inspect unifi|protect]")
 
 
 if __name__ == "__main__":

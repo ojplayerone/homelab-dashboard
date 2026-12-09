@@ -71,6 +71,11 @@ websites:                                 # public sites you run (see README →
       worker: website                        # optional: Cloudflare Worker name
       # expect_headers: [content-security-policy, strict-transport-security]
 
+api:                                      # optional read-only API for labsight-mcp (README → API)
+  from: [172.16.0.0/12]                   # who may call it: the Docker network labsight-mcp is on
+  include_security: false                 # true adds Protect alarm/sensors: think twice before exposing that
+                                          # the token itself is DASH_API_TOKEN in .env
+
 services:                                 # tiles on the Services page + up/down checks
   - { name: Proxmox, url: "https://192.168.1.11:8006", group: Infrastructure, icon: server }
   - { name: Backup Server, url: "https://192.168.1.60:8007", group: Infrastructure, icon: archive }

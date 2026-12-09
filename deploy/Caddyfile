@@ -12,6 +12,10 @@ https://{$DASH_HOST}:8443 {
 	@outside not remote_ip {$DASH_ALLOWED_NETS}
 	respond @outside 403
 
+	# The read-only machine API is for containers on the Docker network (labsight-mcp) only.
+	@machine_api path /api/v1/*
+	respond @machine_api 404
+
 	encode zstd gzip
 	header {
 		Strict-Transport-Security "max-age=31536000"
