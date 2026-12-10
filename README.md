@@ -269,6 +269,29 @@ What it never returns: IP or MAC addresses, client lists, internal URLs, notes, 
 
 Caddy answers 404 for `/api/v1/*`, so only containers on the Labsight Docker network can call it, and `api.from` can narrow that to one subnet.
 
+## Notifications
+
+Labsight can push alerts to your phone through [ntfy](https://ntfy.sh). Set it up in `config/config.yaml`:
+
+```yaml
+notify:
+  ntfy:
+    url: https://ntfy.sh               # or your own ntfy server
+    topic: labsight-<RANDOM>           # treat the topic like a password on a public server
+    token: ${NTFY_TOKEN}               # access token (tk_...), in .env
+    # link: https://<labsight-host>:8443   # tapping the message opens Labsight
+  min_level: warning                   # or critical
+  delay_seconds: 120                   # an alert must last this long (one failed poll is not a message)
+  include_security: false              # true also sends UniFi Protect alerts (alarm, sirens, sensors)
+```
+
+Then `docker compose up -d`, open **Alerts** and press **Send test**.
+
+- A message when an alert has lasted `delay_seconds`, again only if it gets worse (warning → critical), and a "resolved" message when it clears. More than 5 at once arrive as one summary.
+- With notifications on, Labsight keeps checking in the background even when no browser has it open.
+- Messages hold the alert text only (names, never addresses or tokens). They do leave your network: on the public ntfy.sh server anyone who knows the topic can read them, so use a long random topic and an access token, or run your own ntfy server. Protect alerts stay out unless `include_security: true`, because they tell someone when the house is empty or unprotected.
+- **Acknowledge** an alert to hide it until it changes (another level) or clears. **Silence** it for 1 hour to 1 week. Both stop notifications and move the alert to "Acknowledged and silenced". The state is kept in `alerts.json` in the `dash_data` volume. labsight-mcp sees silenced alerts marked as such.
+
 ## Customize the sidebar
 
 Click **Customize sidebar** (bottom of the menu) to:
@@ -345,6 +368,8 @@ See [`config/config.example.yaml`](config/config.example.yaml) and [`.env.exampl
 - offline UniFi devices
 - services that are down
 - websites that are down, expiring certificates or domains, missing redirects or security headers
+
+Acknowledged and silenced alerts are listed separately and don't notify (see Notifications).
 
 ## Develop
 

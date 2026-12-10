@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import datetime as dt
 import hmac
 import ipaddress
@@ -20,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from markdown_it import MarkdownIt
 from pydantic import BaseModel
 
-from . import auth, demo, summary
+from . import alerting, auth, demo, summary
 from .config import load_lab_config, settings
 from .connectors import github, homeassistant, pbs, portainer, protect, proxmox, services, unifi, websites
 from .connectors.base import ConnectorError
@@ -29,7 +30,7 @@ log = logging.getLogger("labsight")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
 STATIC = Path(__file__).parent / "static"
-VERSION = "1.6.0"
+VERSION = "1.7.0"
 
 problems = settings.validate()
 if problems:
@@ -40,7 +41,15 @@ if problems:
 lab = load_lab_config(settings.config_path)
 REFRESH = max(10, int(lab.get("refresh_seconds", 30)))
 
-app = FastAPI(title="Labsight", docs_url=None, redoc_url=None, openapi_url=None)
+@contextlib.asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    task = asyncio.create_task(_notify_loop()) if notifier else None
+    yield
+    if task:
+        task.cancel()
+
+
+app = FastAPI(title="Labsight", docs_url=None, redoc_url=None, openapi_url=None, lifespan=_lifespan)
 
 
 # ---------------------------------------------------------------- security headers
@@ -226,28 +235,29 @@ def _alerts() -> list[dict]:
     out: list[dict] = []
     now = time.time()
 
-    def add(level: str, source: str, text: str) -> None:
-        out.append({"level": level, "source": source, "text": text})
+    def add(level: str, source: str, text: str, key: str | None = None) -> None:
+        # key: a stable name for alerts whose text changes (ages, counts, percentages).
+        out.append({"id": alerting.alert_id(source, key or text), "level": level, "source": source, "text": text})
 
     for name, entry in _cache.items():
         if not entry.get("ok"):
             level = "warning" if name.endswith("_updates") else "critical"
-            add(level, name, f"Cannot reach {name.replace('_', ' ')}: {entry.get('error')}")
+            add(level, name, f"Cannot reach {name.replace('_', ' ')}: {entry.get('error')}", "unreachable")
     px = (_cache.get("proxmox") or {}).get("data") or {}
     if px:
         if not px.get("cluster", {}).get("quorate", True):
             add("critical", "proxmox", "Cluster is NOT quorate")
         for n in px.get("nodes", []):
             if n["status"] != "online":
-                add("critical", "proxmox", f"Node {n['name']} is {n['status']}")
+                add("critical", "proxmox", f"Node {n['name']} is {n['status']}", f"node-status:{n['name']}")
             elif n["maxmem"] and n["mem"] / n["maxmem"] > 0.9:
                 add("warning", "proxmox", f"Node {n['name']} memory above 90%")
         for h in px.get("ha", []):
             if h.get("state") not in ("started", "ignored", "stopped"):
-                add("warning", "proxmox", f"HA {h['sid']} is {h.get('state')}")
+                add("warning", "proxmox", f"HA {h['sid']} is {h.get('state')}", f"ha:{h['sid']}")
         for r in px.get("replication", []):
             if r.get("fail_count"):
-                add("warning", "proxmox", f"Replication {r['id']} failing ({r['fail_count']}x)")
+                add("warning", "proxmox", f"Replication {r['id']} failing ({r['fail_count']}x)", f"repl:{r['id']}")
         for s in px.get("storage", []):
             if s["maxdisk"] and s["disk"] / s["maxdisk"] > 0.85:
                 add("warning", "proxmox", f"Storage {s['storage']} on {s['node']} above 85%")
@@ -258,20 +268,22 @@ def _alerts() -> list[dict]:
     for b in pb.get("backups", []):
         if b.get("last") and now - b["last"] > max_age:
             hours = int((now - b["last"]) / 3600)
-            add("warning", "pbs", f"Last backup of {b['type']}/{b['id']} is {hours} h old")
+            add("warning", "pbs", f"Last backup of {b['type']}/{b['id']} is {hours} h old",
+                f"age:{b['type']}/{b['id']}")
     for d in pb.get("datastores", []):
         if d.get("total") and d["used"] / d["total"] > 0.85:
             add("warning", "pbs", f"Datastore {d['store']} above 85%")
     for inst in ((_cache.get("portainer") or {}).get("data") or {}).get("instances", []):
         if inst.get("error"):
-            add("warning", "portainer", f"{inst['name']}: {inst['error']}")
+            add("warning", "portainer", f"{inst['name']}: {inst['error']}", f"error:{inst['name']}")
         for h in inst.get("hosts", []):
             for c in h.get("containers", []):
                 if c["state"] in ("restarting", "dead") or "unhealthy" in (c.get("status") or ""):
-                    add("warning", "docker", f"{inst['name']}: {c['name']} is {c['status']}")
+                    add("warning", "docker", f"{inst['name']}: {c['name']} is {c['status']}",
+                        f"{inst['name']}:{c['name']}")
     for d in ((_cache.get("unifi") or {}).get("data") or {}).get("devices", []):
         if d.get("state") not in ("ONLINE", None):
-            add("warning", "unifi", f"{d['name']} is {str(d['state']).lower()}")
+            add("warning", "unifi", f"{d['name']} is {str(d['state']).lower()}", f"state:{d['name']}")
     for s in ((_cache.get("services") or {}).get("data") or {}).get("services", []):
         if s.get("state") == "down":
             add("critical", "services", f"{s['name']} is down")
@@ -280,7 +292,7 @@ def _alerts() -> list[dict]:
         add("critical", "protect", "Protect alarm breach detected")
     for d in pr.get("devices", []):
         if d.get("state") != "online":
-            add("warning", "protect", f"{d['kind']} {d['name']} is {d['state']}")
+            add("warning", "protect", f"{d['kind']} {d['name']} is {d['state']}", f"state:{d['name']}")
             continue
         if d.get("active"):
             add("critical", "protect", f"Siren {d['name']} is sounding")
@@ -291,30 +303,34 @@ def _alerts() -> list[dict]:
         if d.get("tamper"):
             add("warning", "protect", f"Tampering detected on {d['name']}")
         if d.get("battery_low") or (isinstance(d.get("battery"), (int, float)) and d["battery"] < 20):
-            add("warning", "protect", f"{d['kind']} {d['name']} battery at {d.get('battery', '?')}%")
+            add("warning", "protect", f"{d['kind']} {d['name']} battery at {d.get('battery', '?')}%",
+                f"battery:{d['name']}")
     for r in ((_cache.get("github") or {}).get("data") or {}).get("repos", []):
         if r.get("error"):
-            add("warning", "github", f"{r['full_name']}: {r['error']}")
+            add("warning", "github", f"{r['full_name']}: {r['error']}", f"error:{r['full_name']}")
             continue
         ci = r.get("ci") or {}
         if ci.get("conclusion") == "failure":
             add("warning", "github", f"{r['name']}: CI failing on the default branch")
         if r.get("dependabot_alerts"):
-            add("warning", "github", f"{r['name']}: {r['dependabot_alerts']} open Dependabot alert(s)")
+            add("warning", "github", f"{r['name']}: {r['dependabot_alerts']} open Dependabot alert(s)",
+                f"dependabot:{r['name']}")
     for w in ((_cache.get("websites") or {}).get("data") or {}).get("sites", []):
         name = w.get("name", "site")
         if w.get("error"):
-            add("warning", "websites", f"{name}: {w['error']}")
+            add("warning", "websites", f"{name}: {w['error']}", f"error:{name}")
             continue
         http = w.get("http") or {}
         if http.get("state") != "up":
-            add("critical", "websites", f"{name} is down ({http.get('code') or http.get('error') or 'no answer'})")
+            add("critical", "websites", f"{name} is down ({http.get('code') or http.get('error') or 'no answer'})",
+                f"down:{name}")
         days = (w.get("cert") or {}).get("days")
         if isinstance(days, int) and days < 14:
-            add("critical" if days < 7 else "warning", "websites", f"{name}: TLS certificate expires in {days} day(s)")
+            add("critical" if days < 7 else "warning", "websites", f"{name}: TLS certificate expires in {days} day(s)",
+                f"cert:{name}")
         missing = [k for k, ok in (http.get("headers") or {}).items() if not ok]
         if missing and http.get("state") == "up":
-            add("info", "websites", f"{name}: missing security header(s) {', '.join(missing)}")
+            add("info", "websites", f"{name}: missing security header(s) {', '.join(missing)}", f"headers:{name}")
         for r in w.get("redirects") or []:
             if r.get("code") not in (301, 308):
                 add("warning", "websites", f"{name}: {r.get('url')} does not redirect (HTTP {r.get('code')})")
@@ -329,7 +345,8 @@ def _alerts() -> list[dict]:
             except ValueError:
                 left = None
             if left is not None and left < 30 and not dom.get("auto_renew"):
-                add("warning", "websites", f"{name}: domain expires in {left} day(s) and auto-renew is off")
+                add("warning", "websites", f"{name}: domain expires in {left} day(s) and auto-renew is off",
+                    f"domain:{name}")
         for e in cf.get("errors") or []:
             add("info", "websites", f"{name}: Cloudflare {e}")
     order = {"critical": 0, "warning": 1, "info": 2}
@@ -397,7 +414,7 @@ async def data(force: bool = False) -> dict:
         "sources": {k: {kk: vv for kk, vv in v.items() if kk != "checked"} for k, v in _cache.items()},
         "configured": sorted(SOURCES),          # set up in config.yaml (whether shown or not)
         "sidebar": _sidebar,
-        "alerts": _alerts(),
+        **_alert_view(),
         "updates": _updates(),
     }
 
@@ -417,6 +434,90 @@ def _load_layout() -> dict:
 
 
 _layout: dict = _load_layout()
+
+
+# ---------------------------------------------------------------- alert state + notifications
+alert_state = alerting.AlertState(DATA_DIR / "alerts.json")
+SITE = lab.get("site_name") or ("Demo Lab" if settings.demo else "Home Lab")
+notifier: alerting.Notifier | None = None
+if isinstance(lab.get("notify"), dict) and not settings.demo:
+    notifier = alerting.Notifier(lab["notify"], SITE)
+    for p in notifier.problems():
+        log.error("config: %s (notifications are off)", p)
+    if notifier.problems():
+        notifier = None
+
+
+def _ready() -> bool:
+    """True once every enabled source has answered (or failed) at least once."""
+    off = _off_sources()
+    return all(n in _cache for n in SOURCES if n not in off)
+
+
+def _alert_view() -> dict:
+    open_, silenced = alert_state.split(_alerts(), _ready())
+    return {"alerts": open_, "silenced": silenced,
+            "notify": notifier.info() if notifier else {"enabled": False}}
+
+
+async def _notify_loop() -> None:
+    """Keep checking while nobody has the page open, and send notifications."""
+    while True:
+        try:
+            await _refresh(False)
+            if notifier and _ready():
+                events = alert_state.evaluate(
+                    _alerts(), min_level=notifier.min_level, delay=notifier.delay,
+                    include_security=notifier.include_security, resolved=notifier.resolved)
+                await notifier.deliver(events)
+        except Exception:  # the loop must survive anything
+            log.exception("notify loop")
+        await asyncio.sleep(REFRESH)
+
+
+class MuteBody(BaseModel):
+    hours: float = 4
+
+
+def _current(aid: str) -> dict:
+    for a in _alerts():
+        if a["id"] == aid:
+            return a
+    raise HTTPException(404, "no such alert (it may have cleared)")
+
+
+@app.post("/api/alerts/{aid}/ack")
+async def alert_ack(aid: str) -> dict:
+    a = _current(aid)
+    alert_state.ack(aid, a["level"])
+    return {"ok": True, "saved": alert_state.saved}
+
+
+@app.post("/api/alerts/{aid}/mute")
+async def alert_mute(aid: str, body: MuteBody) -> dict:
+    a = _current(aid)
+    until = alert_state.mute(aid, body.hours, a["text"])
+    return {"ok": True, "until": until, "saved": alert_state.saved}
+
+
+@app.post("/api/alerts/{aid}/clear")
+async def alert_clear(aid: str) -> dict:
+    if not re.fullmatch(r"[0-9a-f]{12}", aid):
+        raise HTTPException(400, "invalid id")
+    alert_state.clear(aid)
+    return {"ok": True}
+
+
+@app.post("/api/notify/test")
+async def notify_test() -> dict:
+    if not notifier:
+        raise HTTPException(409, "notifications are not configured (config.yaml notify:)")
+    try:
+        await notifier.test()
+    except RuntimeError as exc:
+        notifier.last_error = str(exc)
+        raise HTTPException(502, str(exc)) from None
+    return {"ok": True}
 
 
 class LayoutBody(BaseModel):
@@ -639,8 +740,9 @@ async def api_summary(request: Request) -> Response:
         await asyncio.sleep(0.5)
         return JSONResponse({"detail": "invalid token"}, status_code=401)
     await _refresh(False)
+    open_, silenced = alert_state.split(_alerts(), _ready())
     return JSONResponse(summary.build(
-        _cache, _alerts(), _updates(),
+        _cache, open_ + silenced, _updates(),
         site=lab.get("site_name") or ("Demo Lab" if settings.demo else "Home Lab"),
         version=VERSION, include_security=bool(cfg.get("include_security", False)),
     ))

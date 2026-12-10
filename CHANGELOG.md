@@ -5,6 +5,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-10
+
+### Added
+- **Notifications via ntfy** (`notify:` in `config.yaml`, token in `.env`): a message when an alert has lasted `delay_seconds` (default 2 min), again only if it gets worse, and a "resolved" message when it clears. More than 5 at once are sent as one summary. **Send test** button on the Alerts page.
+- **Acknowledge** an alert (hidden until it changes or clears) or **silence** it for 1 hour to 1 week. Neither notifies. Shown in a separate "Acknowledged and silenced" list; kept in `alerts.json` in the data volume.
+- Background checking while notifications are on, so alerts are noticed when no browser has Labsight open.
+
+### Changed
+- Every alert has a stable id, so an alert whose text changes (backup age, battery %, days left) stays the same alert.
+- The read-only API marks acknowledged and silenced alerts (`silenced: acknowledged | muted`).
+
+### Security
+- Protect alerts are not sent unless `notify.include_security: true`. Messages contain alert text only; the ntfy token is never shown in the UI.
+
 ## [1.6.0] - 2026-12-09
 
 ### Added

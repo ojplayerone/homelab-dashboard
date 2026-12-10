@@ -76,6 +76,15 @@ api:                                      # optional read-only API for labsight-
   include_security: false                 # true adds Protect alarm/sensors: think twice before exposing that
                                           # the token itself is DASH_API_TOKEN in .env
 
+notify:                                   # optional: alerts on your phone (README → Notifications)
+  ntfy:
+    url: https://ntfy.sh                  # or your own ntfy server
+    topic: labsight-change-me-to-random   # long and random on a public server
+    token: ${NTFY_TOKEN}                  # ntfy access token, in .env
+  min_level: warning                      # warning or critical
+  delay_seconds: 120                      # must last this long before a message
+  include_security: false                 # true also sends Protect alarm/siren/sensor alerts
+
 services:                                 # tiles on the Services page + up/down checks
   - { name: Proxmox, url: "https://192.168.1.11:8006", group: Infrastructure, icon: server }
   - { name: Backup Server, url: "https://192.168.1.60:8007", group: Infrastructure, icon: archive }

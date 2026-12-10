@@ -1496,30 +1496,79 @@ VIEW_FN.services = () => {
       sortGrid(`services:${g}`, h("div", { class: "grid g-cards" }, list.map((s) => keyed(svcTile(s), s.name))))))];
 };
 
+// Acknowledge (until it changes) or silence (for N hours) an alert; both stop notifications.
+const MUTE_CHOICES = [["1", "1 hour"], ["4", "4 hours"], ["24", "1 day"], ["168", "1 week"]];
+async function alertAction(id, verb, body) {
+  try {
+    const r = await fetch(`/api/alerts/${encodeURIComponent(id)}/${verb}`, { method: "POST", credentials: "same-origin",
+      headers: jsonHeaders, body: JSON.stringify(body || {}) });
+    if (r.status === 401) { location.replace(`/login?reason=${signOutReason()}`); return; }
+  } catch { /* network problem: the next refresh shows the real state */ }
+  await load();
+}
+async function notifyTest(btn) {
+  btn.disabled = true;
+  try {
+    const r = await fetch("/api/notify/test", { method: "POST", credentials: "same-origin", headers: jsonHeaders });
+    const j = await r.json().catch(() => ({}));
+    btn.textContent = r.ok ? "Sent: check your phone" : `Failed: ${j.detail || r.status}`;
+  } catch { btn.textContent = "Failed: no connection"; }
+  setTimeout(() => load(), 1500);
+}
+
 VIEW_FN.alerts = () => {
   const d = state.data;
   const all = d.alerts;
+  const quiet = d.silenced || [];
+  const nt = d.notify || { enabled: false };
   const crit = all.filter((a) => a.level === "critical"), warn = all.filter((a) => a.level !== "critical");
   const sources = Object.keys(d.sources);
   const failing = sources.filter((s) => !d.sources[s].ok);
   const counts = {};
   for (const a of all) counts[a.source] = (counts[a.source] || 0) + 1;
+  const open = (a) => (SOURCE_VIEW[a.source] ? h("a", { class: "chip", href: `#${SOURCE_VIEW[a.source]}` }, "Open ", icon("chevron")) : null);
   const row = (a) => {
-    const view = SOURCE_VIEW[a.source];
+    const mute = h("select", { class: "chip mute-pick", "aria-label": "Silence for", title: "Silence for a while (no notifications)" },
+      h("option", { value: "", text: "Silence…" }), MUTE_CHOICES.map(([v, t]) => h("option", { value: v, text: t })));
+    mute.addEventListener("change", () => { if (mute.value) alertAction(a.id, "mute", { hours: Number(mute.value) }); });
     return h("div", { class: `alert ${a.level}` },
       h("div", { class: "ico" }, icon(a.level === "critical" ? "octagon" : "alert")),
       h("div", { class: "grow" }, h("div", { class: "src", text: a.source }), h("div", { class: "txt", text: a.text })),
-      view ? h("a", { class: "chip", href: `#${view}` }, "Open ", icon("chevron")) : null);
+      h("div", { class: "alert-acts" },
+        h("button", { class: "chip act", type: "button", title: "Acknowledge: hide it until it changes or clears",
+          onclick: () => alertAction(a.id, "ack") }, icon("check"), "Ack"),
+        mute, open(a)));
   };
+  const quietRow = (a) => h("div", { class: `alert quiet ${a.level}` },
+    h("div", { class: "ico" }, icon(a.muted_until ? "eyeoff" : "check")),
+    h("div", { class: "grow" }, h("div", { class: "src", text: a.source }), h("div", { class: "txt", text: a.text }),
+      h("div", { class: "tiny muted", text: a.muted_until
+        ? `Silenced until ${new Date(a.muted_until * 1000).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })}`
+        : `Acknowledged ${ago(a.acked_at)}: comes back if it changes` })),
+    h("div", { class: "alert-acts" },
+      h("button", { class: "chip act", type: "button", onclick: () => alertAction(a.id, "clear") }, "Bring back"), open(a)));
+  const notifyCard = nt.enabled
+    ? h("div", { class: "card notify-card" },
+        h("div", { class: "notify-head" }, icon("bell"), h("b", { text: `Notifications on (${nt.channel}, topic ${nt.topic})` }),
+          h("button", { class: "btn small ghost", type: "button", onclick: (e) => notifyTest(e.currentTarget) }, "Send test")),
+        h("div", { class: "tiny muted", text:
+          `${nt.min_level === "critical" ? "Critical only" : "Warnings and critical"}, after ${Math.round(nt.delay_seconds / 60)} min` +
+          `${nt.include_security ? ", incl. Protect" : ", Protect left out"}. ` +
+          (nt.last_error ? "" : nt.last_ok ? `Last sent ${ago(nt.last_ok)}.` : "Nothing sent yet.") }),
+        nt.last_error ? h("div", { class: "banner crit" }, icon("alert"), `Last send failed: ${nt.last_error}`) : null)
+    : h("div", { class: "card notify-card" }, h("div", { class: "notify-head" }, icon("bell"),
+        h("span", { class: "muted", text: "Notifications are off. Add notify: to config.yaml to get alerts on your phone (README → Notifications)." })));
   return [
     kpiRow(
       kpi({ ico: "octagon", tone: crit.length ? "crit" : "ok", label: "Critical", value: `${crit.length}`, foot: "need attention now" }),
-      kpi({ ico: "alert", tone: warn.length ? "warn" : "ok", label: "Warnings", value: `${warn.length}`, foot: "worth a look" }),
+      kpi({ ico: "alert", tone: warn.length ? "warn" : "ok", label: "Warnings", value: `${warn.length}`, foot: quiet.length ? `${quiet.length} more silenced` : "worth a look" }),
       kpi({ ico: "activity", tone: failing.length ? "crit" : "ok", label: "Sources reachable", value: `${sources.length - failing.length}`, unit: `/ ${sources.length}`, foot: failing.length ? `failing: ${failing.join(", ")}` : "all connected" }),
       kpi({ ico: "clock", tone: "teal", label: "Last check", value: ago(d.generated).replace(" ago", ""), unit: "ago", foot: `every ${d.refresh}s` })),
+    notifyCard,
     !all.length ? h("div", { class: "card section" }, alertList([])) : null,
     crit.length ? section("Critical", `${crit.length}`, h("div", { class: "card" }, h("div", { class: "alerts" }, crit.map(row)))) : null,
     warn.length ? section("Warnings", `${warn.length}`, h("div", { class: "card" }, h("div", { class: "alerts" }, warn.map(row)))) : null,
+    quiet.length ? section("Acknowledged and silenced", `${quiet.length}`, h("div", { class: "card" }, h("div", { class: "alerts" }, quiet.map(quietRow)))) : null,
     all.length ? section("By source", null, h("div", { class: "row" }, Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([s, n]) =>
       h("span", { class: "chip", text: `${s} · ${n}` })))) : null,
   ];

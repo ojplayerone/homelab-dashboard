@@ -42,7 +42,9 @@ def build(cache: dict, alerts: list[dict], updates: list[dict], *, site: str, ve
             if include_security or name not in SECURITY_SOURCES
         },
         "alerts": [
-            {"level": a["level"], "source": a["source"], "text": a["text"]}
+            {"level": a["level"], "source": a["source"], "text": a["text"],
+             **({"silenced": "acknowledged" if a.get("acked_at") else "muted"}
+                if a.get("acked_at") or a.get("muted_until") else {})}
             for a in alerts if include_security or a.get("source") not in SECURITY_SOURCES
         ],
         "updates": [

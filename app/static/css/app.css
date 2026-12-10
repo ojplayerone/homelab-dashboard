@@ -623,3 +623,17 @@ body.customizing .sidebar { overflow-y: auto; }
 /* Websites page */
 .site-rows { display: flex; flex-direction: column; gap: 6px; }
 .site-rows .kv b { text-align: right; overflow-wrap: anywhere; }
+
+/* alert actions (1.7.0) */
+.alert-acts { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end; align-self: center; }
+.alert .chip.act, .alert select.chip { border: 1px solid var(--border); cursor: pointer; font: inherit; font-size: 11.5px; font-weight: 600; height: 26px; }
+.alert .chip.act:hover, .alert select.chip:hover { background: var(--surface-2); color: var(--text); }
+.alert select.chip { padding: 0 6px; appearance: auto; }
+.alert .chip.act svg { width: 13px; height: 13px; }
+.alert.quiet { opacity: .75; }
+.alert.quiet .ico { background: var(--surface-3); color: var(--muted); }
+.notify-card { display: flex; flex-direction: column; gap: 6px; margin: 14px 0; }
+.notify-head { display: flex; align-items: center; gap: 10px; }
+.notify-head .btn { margin-left: auto; }
+.notify-head svg { width: 18px; height: 18px; color: var(--accent); flex: none; }
+@media (max-width: 640px) { .alert { flex-wrap: wrap; } .alert-acts { width: 100%; justify-content: flex-start; padding-left: 39px; } }
