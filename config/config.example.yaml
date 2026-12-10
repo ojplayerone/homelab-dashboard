@@ -76,6 +76,11 @@ api:                                      # optional read-only API for labsight-
   include_security: false                 # true adds Protect alarm/sensors: think twice before exposing that
                                           # the token itself is DASH_API_TOKEN in .env
 
+mcp:                                      # optional: labsight-mcp audit counts (README → MCP)
+  url: http://mcp:8765                    # labsight-mcp on the Docker network
+  token: ${MCP_STATS_TOKEN}               # same as MCP_STATS_TOKEN in labsight-mcp's .env
+  # auth_alert: 5                         # warn at this many failed tokens per hour
+
 notify:                                   # optional: alerts on your phone (README → Notifications)
   ntfy:
     url: https://ntfy.sh                  # or your own ntfy server

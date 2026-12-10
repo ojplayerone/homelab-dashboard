@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-10
+
+### Added
+- **MCP page** for [labsight-mcp](https://github.com/ojplayerone/labsight-mcp) 0.2.0+: server version and uptime, tool calls per day and per tool, the last calls with result and duration, and failed token attempts. Overview tile "AI assistant".
+- Alerts: labsight-mcp unreachable (warning) and repeated failed tokens (`mcp.auth_alert`, default 5 per hour).
+- Setup guide on the MCP page when it isn't connected.
+
+### Security
+- Labsight reads labsight-mcp's `GET /stats` with a separate token that opens the counts only. labsight-mcp never records tool arguments or results.
+
 ## [1.7.1] - 2026-12-10
 
 ### Fixed

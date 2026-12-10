@@ -237,3 +237,34 @@ def test_ha_waiting_is_info(monkeypatch):
     assert [a["level"] for a in main._alerts()] == ["info"]
     monkeypatch.setattr(main, "_cache", {"homeassistant": {"ok": False, "error": "no push for 5 min", "data": None}})
     assert [a["level"] for a in main._alerts()] == ["critical"]
+
+
+def test_mcp_connector_and_alerts(monkeypatch):
+    from app import main
+    from app.connectors import mcp as mcp_conn
+
+    stats = {"version": "0.2.0", "uptime_seconds": 60, "calls_total": 3, "errors_total": 0,
+             "per_tool": {"lab_overview": 3}, "per_day": {"2026-12-10": 3},
+             "recent": [{"t": 1.0, "tool": "lab_overview", "ok": True, "ms": 12, "args": "never shown"}],
+             "auth_failures": {"total": 7, "last_hour": 6, "last_24h": 7, "last_at": 2.0}}
+    seen = []
+
+    def handler(req):
+        seen.append((str(req.url), req.headers.get("authorization")))
+        return httpx.Response(200, json=stats)
+
+    real = httpx.AsyncClient
+
+    def fake(*a, **kw):
+        kw["transport"] = httpx.MockTransport(handler)
+        return real(*a, **kw)
+
+    monkeypatch.setattr(httpx, "AsyncClient", fake)
+    data = asyncio.run(mcp_conn.fetch({"url": "http://mcp:8765", "token": "t" * 40}))
+    assert seen == [("http://mcp:8765/stats", "Bearer " + "t" * 40)]
+    assert "args" not in data["recent"][0] and data["auth_failures"]["last_hour"] == 6
+    monkeypatch.setattr(main, "lab", {**main.lab, "mcp": {"url": "x", "token": "y"}})
+    monkeypatch.setattr(main, "_cache", {"mcp": {"ok": True, "data": data}})
+    assert [(a["level"], a["source"]) for a in main._alerts()] == [("warning", "mcp")]
+    monkeypatch.setattr(main, "_cache", {"mcp": {"ok": False, "error": "connection refused", "data": None}})
+    assert [a["level"] for a in main._alerts()] == ["warning"]

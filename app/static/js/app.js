@@ -68,6 +68,7 @@ const VIEWS = [
   { id: "github", label: "GitHub", icon: "branch", group: "Repo", src: ["github"] },
   { id: "websites", label: "Websites", icon: "globe", group: "Repo", src: ["websites"] },
   { id: "home", label: "Home Assistant", icon: "home", group: "Automation", src: ["homeassistant"] },
+  { id: "mcp", label: "MCP", icon: "terminal", group: "Automation", src: ["mcp"] },
   { id: "services", label: "Services", icon: "globe", group: "Shortcuts", src: ["services"] },
   { id: "notes", label: "Notes", icon: "book", group: "Shortcuts" },
   { id: "alerts", label: "Alerts", icon: "bell", group: "_alerts" },
@@ -75,7 +76,7 @@ const VIEWS = [
 ];
 // Where each alert source lives, so an alert can link to its page.
 const SOURCE_VIEW = { pve_updates: "updates", portainer_updates: "updates", proxmox: "compute", pbs: "backups", portainer: "containers", docker: "containers", unifi: "network",
-  protect: "protect", github: "github", websites: "websites", homeassistant: "home", services: "services" };
+  protect: "protect", github: "github", websites: "websites", homeassistant: "home", services: "services", mcp: "mcp" };
 const PARENTS = { unifi: { label: "UniFi", icon: "wifi" } };
 const state = {
   data: null, view: "overview", lastOk: 0, loading: false,
@@ -196,10 +197,10 @@ function setThemeIcon() {
 // off stops polling these). Mirrors OWNS in main.py.
 const NEEDS = { network: ["unifi"], protect: ["protect"], drive: ["unifi", "pbs", "proxmox"], compute: ["proxmox"],
   vms: ["proxmox"], containers: ["portainer"], backups: ["pbs"], github: ["github"], websites: ["websites"],
-  home: ["homeassistant"], services: ["services"] };
+  home: ["homeassistant"], mcp: ["mcp"], services: ["services"] };
 const OWNS = { unifi: ["unifi", "protect"], network: ["unifi"], protect: ["protect"], compute: ["proxmox"],
   containers: ["portainer"], backups: ["pbs"], github: ["github"], websites: ["websites"], home: ["homeassistant"],
-  services: ["services"] };
+  mcp: ["mcp"], services: ["services"] };
 const UNIFI_KIDS = ["network", "protect", "drive"];
 const VIEW_BY_ID = Object.fromEntries(VIEWS.map((v) => [v.id, v]));
 const itemLabel = (id) => (id === "unifi" ? PARENTS.unifi.label : VIEW_BY_ID[id]?.label || id);
@@ -578,6 +579,12 @@ const GUIDES = {
     "Optional, for Cloudflare-hosted sites: create a read-only API token (My Profile → API Tokens → Custom token) with Account: Workers Scripts Read (+ a read-only Registrar permission if offered, for domain expiry), and Zone: Zone Read and Analytics Read, limited to your account and the site's zone. It shows the latest deploy, domain expiry/auto-renew and 24 h traffic."],
     config: "websites:\n  cloudflare:                       # optional\n    token: ${CLOUDFLARE_API_TOKEN}\n    account_id: <ACCOUNT_ID>\n  sites:\n    - name: example.com\n      url: https://example.com\n      redirects: [https://www.example.com]   # optional: should 301 to url\n      github: <you>/<website-repo>          # optional\n      worker: <worker-name>                 # optional (Cloudflare Workers)",
     env: "CLOUDFLARE_API_TOKEN=<read-only token>" },
+  mcp: { title: "Connect labsight-mcp", anchor: "mcp", steps: [
+    "Needs labsight-mcp 0.2.0+ running on the same Docker host (github.com/ojplayerone/labsight-mcp).",
+    "In labsight-mcp's folder, create a stats token without printing it: grep -q '^MCP_STATS_TOKEN=' .env || echo \"MCP_STATS_TOKEN=$(openssl rand -base64 36 | tr -d '/+=' | cut -c1-48)\" >> .env, then docker compose up -d.",
+    "Copy that MCP_STATS_TOKEN= line into Labsight's .env. It only opens the call counts, never the MCP tools."],
+    config: "mcp:\n  url: http://mcp:8765          # labsight-mcp on the Docker network\n  token: ${MCP_STATS_TOKEN}\n  # auth_alert: 5               # warn at this many failed tokens per hour",
+    env: "MCP_STATS_TOKEN=<same value as in labsight-mcp's .env>" },
   services: { title: "Add your services", anchor: "configuration-reference", steps: [
     "List the web apps you want as tiles with an up/down check. No token needed."],
     config: "services:\n  - { name: Proxmox, url: \"https://<IP>:8006\", group: Infrastructure, icon: server }\n  - { name: Jellyfin, url: \"http://<IP>:8096\", group: Media, icon: play }",
@@ -864,6 +871,13 @@ VIEW_FN.overview = () => {
     const cmin = Math.min(...ws.sites.map((s) => s.cert?.days).filter((x) => typeof x === "number"));
     tiles.push(kpi({ ico: "globe", tone: up === ws.sites.length ? "ok" : "crit", label: "Websites", value: `${up}`, unit: `/ ${ws.sites.length} up`,
       foot: Number.isFinite(cmin) ? `TLS ${cmin} days left` : "", go: "websites" }));
+  }
+  const mc = src("mcp");
+  if (mc) {
+    const today = mc.per_day[new Date().toISOString().slice(0, 10)] || 0;
+    const fails = mc.auth_failures?.last_24h || 0;
+    tiles.push(kpi({ ico: "terminal", tone: fails ? "warn" : "teal", label: "AI assistant", value: `${today}`, unit: today === 1 ? "call today" : "calls today",
+      foot: fails ? `${plural(fails, "failed login", "failed logins")} in 24 h` : `labsight-mcp ${mc.version}`, go: "mcp" }));
   }
   if (ha) {
     const alarm = ha.entities.find((e) => e.entity_id.startsWith("alarm_control_panel."));
@@ -1571,6 +1585,44 @@ VIEW_FN.alerts = () => {
     quiet.length ? section("Acknowledged and silenced", `${quiet.length}`, h("div", { class: "card" }, h("div", { class: "alerts" }, quiet.map(quietRow)))) : null,
     all.length ? section("By source", null, h("div", { class: "row" }, Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([s, n]) =>
       h("span", { class: "chip", text: `${s} · ${n}` })))) : null,
+  ];
+};
+
+VIEW_FN.mcp = () => {
+  const b = banner("mcp", "labsight-mcp");
+  const mc = src("mcp");
+  if (!mc) return [b];
+  const af = mc.auth_failures || {};
+  const days = Object.entries(mc.per_day || {}).slice(-14);
+  const maxDay = Math.max(1, ...days.map(([, n]) => n));
+  const tools = Object.entries(mc.per_tool || {});
+  const maxTool = Math.max(1, ...tools.map(([, n]) => n));
+  const today = mc.per_day?.[new Date().toISOString().slice(0, 10)] || 0;
+  const time = (t) => new Date(t * 1000).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  return [
+    b,
+    kpiRow(
+      kpi({ ico: "terminal", tone: "teal", label: "Server", value: `v${mc.version}`, foot: `up ${dur(mc.uptime_seconds)} · counts reset on restart` }),
+      kpi({ ico: "activity", tone: "ok", label: "Tool calls", value: `${mc.calls_total}`, foot: `${today} today` }),
+      kpi({ ico: "alert", tone: mc.errors_total ? "warn" : "ok", label: "Failed calls", value: `${mc.errors_total}`, foot: "tool errors since start" }),
+      kpi({ ico: "lock", tone: af.last_hour ? "crit" : af.last_24h ? "warn" : "ok", label: "Failed logins", value: `${af.last_24h || 0}`, unit: "/ 24 h",
+        foot: af.last_at ? `last ${ago(af.last_at)} · ${af.total} since start` : "none since start" })),
+    h("div", { class: "grid g-2" },
+      h("div", { class: "card" }, h("div", { class: "card-title" }, icon("chart"), "Calls per day", h("span", { class: "sub right", text: "last 14 days (UTC)" })),
+        days.length ? h("div", { class: "mcp-days" }, days.map(([d, n]) => h("div", { class: "mcp-day", title: `${d}: ${n}` },
+          h("span", { class: "mcp-n", text: n ? `${n}` : "" }),
+          h("div", { class: "mcp-col", style: { height: `${Math.max(2, Math.round((n / maxDay) * 100))}%` } }),
+          h("span", { class: "mcp-d", text: d.slice(8) }))))
+          : h("div", { class: "empty" }, h("span", { text: "No calls yet" }))),
+      h("div", { class: "card" }, h("div", { class: "card-title" }, icon("layers"), "Calls per tool"),
+        tools.length ? h("div", { class: "mcp-tools" }, tools.map(([t, n]) => h("div", { class: "mcp-tool" },
+          h("span", { class: "mono", text: t }), h("div", { class: "mcp-track" }, h("div", { class: "mcp-fill", style: { width: `${Math.round((n / maxTool) * 100)}%` } })),
+          h("b", { text: `${n}` }))))
+          : h("div", { class: "empty" }, h("span", { text: "No calls yet" })))),
+    section("Last calls", `${mc.recent.length}`, h("div", { class: "card mcp-calls" }, table(["When", "Tool", "Result", "Time"],
+      mc.recent.map((r) => [time(r.t), h("span", { class: "mono", text: r.tool }), pill(r.ok ? "ok" : "error", r.ok ? "ok" : "crit"), `${r.ms ?? "–"} ms`]),
+      "No calls since the server started"))),
+    h("p", { class: "muted tiny", text: "labsight-mcp records which tool was called, when and whether it worked. Never what was asked or returned." }),
   ];
 };
 

@@ -257,6 +257,20 @@ def portainer_updates() -> dict:
                      "stack": "immich"}]}]}
 
 
+def mcp() -> dict:
+    now = time.time()
+    tools = ["lab_overview", "backup_status", "list_alerts", "container_status", "pending_updates"]
+    recent = [{"t": now - i * 1900, "tool": tools[i % len(tools)], "ok": i != 7, "ms": 40 + (i * 13) % 90}
+              for i in range(20)]
+    days = {time.strftime("%Y-%m-%d", time.gmtime(now - d * 86400)): [6, 14, 3, 0, 9, 21, 12][d % 7]
+            for d in range(13, -1, -1)}
+    return {"version": "0.2.0", "started": now - 3 * 86400, "uptime_seconds": 3 * 86400, "calls_total": 87,
+            "errors_total": 1, "per_tool": {"lab_overview": 34, "backup_status": 19, "list_alerts": 15,
+                                            "container_status": 11, "pending_updates": 8},
+            "per_day": days, "recent": recent,
+            "auth_failures": {"total": 2, "last_hour": 0, "last_24h": 0, "last_at": now - 2 * 86400}}
+
+
 SOURCES = {"websites": websites, "proxmox": proxmox, "pbs": pbs, "portainer": portainer, "homeassistant": homeassistant,
-           "unifi": unifi, "protect": protect, "github": github, "services": services,
+           "unifi": unifi, "protect": protect, "github": github, "services": services, "mcp": mcp,
            "pve_updates": pve_updates, "portainer_updates": portainer_updates}

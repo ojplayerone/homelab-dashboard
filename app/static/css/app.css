@@ -637,3 +637,16 @@ body.customizing .sidebar { overflow-y: auto; }
 .notify-head .btn { margin-left: auto; }
 .notify-head svg { width: 18px; height: 18px; color: var(--accent); flex: none; }
 @media (max-width: 640px) { .alert { flex-wrap: wrap; } .alert-acts { width: 100%; justify-content: flex-start; padding-left: 39px; } }
+
+/* MCP page (1.8.0) */
+.mcp-days { display: grid; grid-template-columns: repeat(14, 1fr); gap: 6px; height: 150px; align-items: end; padding-top: 6px; }
+.mcp-day { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; gap: 4px; min-width: 0; }
+.mcp-col { width: 100%; max-width: 26px; border-radius: 5px 5px 2px 2px; background: var(--accent); opacity: .85; }
+.mcp-n, .mcp-d { font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.mcp-tools { display: flex; flex-direction: column; gap: 10px; padding-top: 4px; }
+.mcp-tool { display: grid; grid-template-columns: minmax(110px, 150px) 1fr 36px; gap: 10px; align-items: center; font-size: 12.5px; }
+.mcp-tool .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcp-tool b { text-align: right; font-variant-numeric: tabular-nums; }
+.mcp-track { height: 8px; border-radius: 4px; background: var(--surface-3); overflow: hidden; }
+.mcp-fill { height: 100%; border-radius: 4px; background: var(--accent); }
+@media (max-width: 640px) { .mcp-calls th:nth-child(4), .mcp-calls td:nth-child(4) { display: none; } .mcp-calls td { white-space: nowrap; } .mcp-days { gap: 3px; } .mcp-n { display: none; } .mcp-tool { grid-template-columns: 100px 1fr 30px; } }

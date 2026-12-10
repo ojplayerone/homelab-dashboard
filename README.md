@@ -292,6 +292,27 @@ Then `docker compose up -d`, open **Alerts** and press **Send test**.
 - Messages hold the alert text only (names, never addresses or tokens). They do leave your network: on the public ntfy.sh server anyone who knows the topic can read them, so use a long random topic and an access token, or run your own ntfy server. Protect alerts stay out unless `include_security: true`, because they tell someone when the house is empty or unprotected.
 - **Acknowledge** an alert to hide it until it changes (another level) or clears. **Silence** it for 1 hour to 1 week. Both stop notifications and move the alert to "Acknowledged and silenced". The state is kept in `alerts.json` in the `dash_data` volume. labsight-mcp sees silenced alerts marked as such.
 
+## MCP
+
+With [labsight-mcp](https://github.com/ojplayerone/labsight-mcp) 0.2.0+ on the same Docker host, the **MCP** page shows what your AI assistant has been looking at:
+- server version and uptime, tool calls per day (14 days) and per tool, the last 20 calls with ok/error and duration
+- failed token attempts (last hour / 24 h)
+- alerts: labsight-mcp unreachable (warning) and `auth_alert` or more failed tokens in an hour (default 5)
+
+labsight-mcp records only the tool name, time, result and duration, never the question or the answer. Labsight reads `GET /stats` over the Docker network with its own token, which opens the counts and nothing else; Caddy never proxies `/stats`.
+
+1. In labsight-mcp's folder: `grep -q '^MCP_STATS_TOKEN=' .env || echo "MCP_STATS_TOKEN=$(openssl rand -base64 36 | tr -d '/+=' | cut -c1-48)" >> .env`, then `docker compose up -d`.
+2. Copy the same `MCP_STATS_TOKEN=` line into Labsight's `.env`.
+3. Add to `config/config.yaml`:
+   ```yaml
+   mcp:
+     url: http://mcp:8765
+     token: ${MCP_STATS_TOKEN}
+   ```
+4. `docker compose up -d`.
+
+Counts live in labsight-mcp's memory, so they start again from zero when it restarts.
+
 ## Customize the sidebar
 
 Click **Customize sidebar** (bottom of the menu) to:
@@ -368,6 +389,7 @@ See [`config/config.example.yaml`](config/config.example.yaml) and [`.env.exampl
 - offline UniFi devices
 - services that are down
 - websites that are down, expiring certificates or domains, missing redirects or security headers
+- labsight-mcp unreachable or repeated failed tokens
 
 Acknowledged and silenced alerts are listed separately and don't notify (see Notifications).
 

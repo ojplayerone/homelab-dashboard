@@ -23,14 +23,14 @@ from pydantic import BaseModel
 
 from . import alerting, auth, demo, summary
 from .config import load_lab_config, settings
-from .connectors import github, homeassistant, pbs, portainer, protect, proxmox, services, unifi, websites
+from .connectors import github, homeassistant, mcp, pbs, portainer, protect, proxmox, services, unifi, websites
 from .connectors.base import ConnectorError
 
 log = logging.getLogger("labsight")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
 STATIC = Path(__file__).parent / "static"
-VERSION = "1.7.1"
+VERSION = "1.8.0"
 
 problems = settings.validate()
 if problems:
@@ -179,6 +179,8 @@ def _sources() -> dict[str, SourceFn]:
         s["services"] = lambda: services.fetch(lab["services"])
     if lab.get("websites"):
         s["websites"] = lambda: websites.fetch(lab["websites"], lab.get("github"))
+    if lab.get("mcp"):
+        s["mcp"] = lambda: mcp.fetch(lab["mcp"])
     return s
 
 
@@ -242,6 +244,8 @@ def _alerts() -> list[dict]:
     for name, entry in _cache.items():
         if not entry.get("ok"):
             level = "warning" if name.endswith("_updates") else "critical"
+            if name == "mcp":
+                level = "warning"  # the AI helper being down is not an outage
             if entry.get("error") == homeassistant.WAITING:
                 level = "info"  # just restarted: HA pushes within stale_after
             add(level, name, f"Cannot reach {name.replace('_', ' ')}: {entry.get('error')}", "unreachable")
@@ -351,6 +355,12 @@ def _alerts() -> list[dict]:
                     f"domain:{name}")
         for e in cf.get("errors") or []:
             add("info", "websites", f"{name}: Cloudflare {e}")
+    mc = (_cache.get("mcp") or {}).get("data") or {}
+    if mc and (_cache.get("mcp") or {}).get("ok"):
+        fails = (mc.get("auth_failures") or {}).get("last_hour", 0)
+        limit = int((lab.get("mcp") or {}).get("auth_alert", 5))
+        if fails >= limit:
+            add("warning", "mcp", f"labsight-mcp: {fails} failed token attempt(s) in the last hour", "auth")
     order = {"critical": 0, "warning": 1, "info": 2}
     out.sort(key=lambda a: order.get(a["level"], 3))
     return out
@@ -556,13 +566,13 @@ async def set_layout(body: LayoutBody) -> dict:
 SIDEBAR_FILE = DATA_DIR / "sidebar.json"
 # Pages that can be placed in groups. "unifi" is the parent of network/protect/drive.
 PAGES = ("overview", "unifi", "network", "protect", "drive", "compute", "vms", "containers", "backups",
-         "github", "websites", "home", "services", "notes")
+         "github", "websites", "home", "mcp", "services", "notes")
 CHILDREN = {"unifi": ("network", "protect", "drive")}
 # Sources a page owns: turning the page "off" stops polling these (no data, alerts or updates).
 OWNS = {"unifi": ("unifi", "protect"), "network": ("unifi",), "protect": ("protect",),
         "compute": ("proxmox", "pve_updates"), "containers": ("portainer", "portainer_updates"),
         "backups": ("pbs",), "github": ("github",), "websites": ("websites",), "home": ("homeassistant",),
-        "services": ("services",)}
+        "mcp": ("mcp",), "services": ("services",)}
 _LABEL_RE = re.compile(r"^[^\x00-\x1f<>]{1,24}$")
 _GROUP_ID_RE = re.compile(r"^[a-z0-9-]{1,24}$")
 
