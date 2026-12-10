@@ -30,7 +30,7 @@ log = logging.getLogger("labsight")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
 STATIC = Path(__file__).parent / "static"
-VERSION = "1.7.0"
+VERSION = "1.7.1"
 
 problems = settings.validate()
 if problems:
@@ -242,6 +242,8 @@ def _alerts() -> list[dict]:
     for name, entry in _cache.items():
         if not entry.get("ok"):
             level = "warning" if name.endswith("_updates") else "critical"
+            if entry.get("error") == homeassistant.WAITING:
+                level = "info"  # just restarted: HA pushes within stale_after
             add(level, name, f"Cannot reach {name.replace('_', ' ')}: {entry.get('error')}", "unreachable")
     px = (_cache.get("proxmox") or {}).get("data") or {}
     if px:

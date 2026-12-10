@@ -5,6 +5,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.7.1] - 2026-12-10
+
+### Fixed
+- After a restart, "waiting for the first push from Home Assistant" is an info alert (no notification) for `stale_after` (default 3 min). If no push arrives by then it becomes critical: "no push from Home Assistant since Labsight started".
+
 ## [1.7.0] - 2026-12-10
 
 ### Added

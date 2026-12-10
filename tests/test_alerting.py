@@ -217,3 +217,23 @@ def test_api_guards(client):
     assert client.post("/api/alerts/abcdef123456/ack", headers=HDR).status_code == 404   # unknown alert
     assert client.post("/api/alerts/not-hex/clear", headers=HDR).status_code == 400
     assert client.post("/api/notify/test", headers=HDR).status_code == 409               # not configured
+
+
+def test_ha_first_push_grace(monkeypatch):
+    from app.connectors import homeassistant as ha
+    monkeypatch.setitem(ha._push, "data", None)
+    monkeypatch.setattr(ha, "_STARTED", time.time())
+    with pytest.raises(ha.ConnectorError, match="waiting"):
+        asyncio.run(ha.from_push({"stale_after": 180}))
+    monkeypatch.setattr(ha, "_STARTED", time.time() - 600)
+    with pytest.raises(ha.ConnectorError, match="since Labsight started 10 min"):
+        asyncio.run(ha.from_push({"stale_after": 180}))
+
+
+def test_ha_waiting_is_info(monkeypatch):
+    from app import main
+    from app.connectors import homeassistant as ha
+    monkeypatch.setattr(main, "_cache", {"homeassistant": {"ok": False, "error": ha.WAITING, "data": None}})
+    assert [a["level"] for a in main._alerts()] == ["info"]
+    monkeypatch.setattr(main, "_cache", {"homeassistant": {"ok": False, "error": "no push for 5 min", "data": None}})
+    assert [a["level"] for a in main._alerts()] == ["critical"]

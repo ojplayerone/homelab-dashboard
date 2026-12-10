@@ -105,10 +105,17 @@ def accept_push(payload: dict) -> None:
     _push["at"] = time.time()
 
 
+_STARTED = time.time()
+WAITING = "waiting for the first push from Home Assistant"
+
+
 async def from_push(cfg: dict) -> dict:
     stale = int(cfg.get("stale_after", 180))
     if not _push["data"]:
-        raise ConnectorError("waiting for the first push from Home Assistant")
+        waited = time.time() - _STARTED
+        if waited <= stale:  # normal right after a restart: shown as info, never notified
+            raise ConnectorError(WAITING)
+        raise ConnectorError(f"no push from Home Assistant since Labsight started {int(waited // 60)} min ago")
     age = time.time() - _push["at"]
     if age > stale:
         raise ConnectorError(f"no push from Home Assistant for {int(age // 60)} min")
