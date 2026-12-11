@@ -5,6 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-11
+
+### Added
+- **Disks** page with its own entry at the bottom of the sidebar, next to Alerts and Updates. The entry turns amber or red when a disk has a warning or critical alert, with the number of problems, and shows a green "OK" otherwise (unsafe-shutdown info alerts don't colour it). The page has tiles for problems, hottest disk, most worn disk and total unsafe shutdowns, the open disk alerts, and the per-disk table. Disk alerts link here and no longer count on the Proxmox entry.
+
+### Changed
+- The disk table moved from the Proxmox page to the Disks page; the Proxmox page links to it.
+
 ## [1.9.0] - 2026-12-11
 
 ### Added
@@ -175,7 +183,7 @@ Tested on a real lab: 3-node Proxmox VE cluster, PBS, two Portainer CE instances
 - Demo mode with generic sample data.
 - Dependabot for pip, Docker and GitHub Actions; CI with lint, tests and Docker build.
 
-[Unreleased]: https://github.com/ojplayerone/labsight/compare/v1.9.0...HEAD
+[Unreleased]: https://github.com/ojplayerone/labsight/compare/v1.10.0...HEAD
 [1.4.0]: https://github.com/ojplayerone/labsight/compare/v1.3.1...v1.4.0
 [1.3.1]: https://github.com/ojplayerone/labsight/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/ojplayerone/labsight/compare/v1.2.2...v1.3.0

@@ -634,3 +634,7 @@ body.customizing .sidebar { overflow-y: auto; }
 .disk-name { display: flex; flex-direction: column; gap: 2px; min-width: 150px; }
 .disk-name b { font-weight: 600; }
 .disk-name small { color: var(--muted); font-size: 11.5px; }
+.nav a.nav-disks.clear .alert-ok { letter-spacing: .02em; }
+a.card.disk-link { display: flex; align-items: center; gap: 10px; padding: 14px 18px; color: var(--text-2); text-decoration: none; font-weight: 500; }
+a.card.disk-link:hover { color: var(--text); }
+a.card.disk-link svg:last-child { margin-left: auto; width: 16px; height: 16px; }

@@ -61,7 +61,7 @@ const VIEWS = [
   { id: "network", label: "UniFi Network", icon: "network", group: "Infrastructure", src: ["unifi"] },
   { id: "protect", label: "UniFi Protect", icon: "camera", group: "Infrastructure", src: ["protect"] },
   { id: "drive", label: "UniFi Drive", icon: "hdd", group: "Infrastructure", src: [] },
-  { id: "compute", label: "Proxmox", icon: "server", group: "Infrastructure", src: ["proxmox", "disks"] },
+  { id: "compute", label: "Proxmox", icon: "server", group: "Infrastructure", src: ["proxmox"] },
   { id: "vms", label: "VMs", icon: "monitor", group: "Infrastructure", src: [] },
   { id: "containers", label: "Containers", icon: "box", group: "Infrastructure", src: ["portainer", "docker"] },
   { id: "backups", label: "Backups", icon: "archive", group: "Infrastructure", src: ["pbs"] },
@@ -72,10 +72,11 @@ const VIEWS = [
   { id: "services", label: "Services", icon: "globe", group: "Shortcuts", src: ["services"] },
   { id: "notes", label: "Notes", icon: "book", group: "Shortcuts" },
   { id: "alerts", label: "Alerts", icon: "bell", group: "_alerts" },
+  { id: "disks", label: "Disks", icon: "disk", group: "_alerts" },
   { id: "updates", label: "Updates", icon: "download", group: "_alerts" },
 ];
 // Where each alert source lives, so an alert can link to its page.
-const SOURCE_VIEW = { pve_updates: "updates", portainer_updates: "updates", proxmox: "compute", disks: "compute", pbs: "backups", portainer: "containers", docker: "containers", unifi: "network",
+const SOURCE_VIEW = { pve_updates: "updates", portainer_updates: "updates", proxmox: "compute", disks: "disks", pbs: "backups", portainer: "containers", docker: "containers", unifi: "network",
   protect: "protect", github: "github", websites: "websites", homeassistant: "home", services: "services", mcp: "mcp" };
 const state = {
   data: null, view: "overview", lastOk: 0, loading: false,
@@ -261,7 +262,7 @@ function renderNav() {
     nav.append(h("div", { class: "nav-label", text: g.label }));
     for (const id of items) nav.append(link(VIEW_BY_ID[id]));
   }
-  // Alerts and Updates always stay at the bottom.
+  // Alerts, Disks and Updates always stay at the bottom.
   const crit = alerts.some((a) => a.level === "critical");
   const tone = !alerts.length ? "clear" : crit ? "crit" : "warn";
   nav.append(h("div", { class: "nav-sep" }));
@@ -269,6 +270,16 @@ function renderNav() {
     title: alerts.length ? `${alerts.length} open alert${alerts.length === 1 ? "" : "s"}` : "No alerts" },
     icon(crit ? "octagon" : alerts.length ? "alert" : "bell"), h("span", { text: "Alerts" }),
     alerts.length ? h("span", { class: "alert-count", text: alerts.length > 99 ? "99+" : alerts.length }) : h("span", { class: "alert-ok", text: "0" })));
+  // Disks: own entry, coloured by the worst open disk alert (info, e.g. unsafe shutdowns, stays calm).
+  if ((state.data?.configured || []).includes("disks")) {
+    const dAl = alerts.filter((a) => a.source === "disks" && a.level !== "info");
+    const dCrit = dAl.some((a) => a.level === "critical");
+    const dTone = !dAl.length ? "clear" : dCrit ? "crit" : "warn";
+    nav.append(h("a", { href: "#disks", class: `nav-alerts nav-disks ${dTone} ${state.view === "disks" ? "active" : ""}`,
+      title: dAl.length ? `${dAl.length} disk problem${dAl.length === 1 ? "" : "s"}` : "All disks healthy" },
+      icon("disk"), h("span", { text: "Disks" }),
+      dAl.length ? h("span", { class: "alert-count", text: dAl.length }) : h("span", { class: "alert-ok", text: "OK" })));
+  }
   const ups = state.data?.updates || [];
   nav.append(h("a", { href: "#updates", class: `nav-alerts nav-updates ${ups.length ? "has" : "clear"} ${state.view === "updates" ? "active" : ""}`,
     title: ups.length ? `${ups.length} update${ups.length === 1 ? "" : "s"} available` : "Everything up to date" },
@@ -871,7 +882,7 @@ VIEW_FN.overview = () => {
 };
 
 // S.M.A.R.T. per physical disk (source "disks", checked every 30 min).
-function disksSection() {
+function disksSection(title = "Disks") {
   const entry = state.data?.sources?.disks;
   if (!entry) return null;
   const list = entry.data?.disks || [];
@@ -896,10 +907,33 @@ function disksSection() {
     num(d.unsafe_shutdowns),
     errs(d),
   ]);
-  return section("Disks", entry.ok === false ? "can't read S.M.A.R.T." : problems ? `${problems} need attention` : `${list.length} healthy · S.M.A.R.T.`,
+  return section(title, entry.ok === false ? "can't read S.M.A.R.T." : problems ? `${problems} need attention` : `${list.length} healthy · S.M.A.R.T.`,
     h("div", { class: "card flush" }, table(["Node", "Disk", "Used for", "Health", "Life used", "Temp", "Power-on", "Unsafe shutdowns", "Errors"],
       rows, entry.ok === false ? `Can't read disk health: ${entry.error}` : "No physical disks reported")));
 }
+
+VIEW_FN.disks = () => {
+  const entry = state.data?.sources?.disks;
+  const list = (entry?.data?.disks || []).filter((d) => !d.error);
+  if (!entry) return [h("div", { class: "card" }, h("p", { text: "Disk health needs Proxmox connected (proxmox.smart in config.yaml)." }))];
+  const used = (d) => (typeof d.used_pct === "number" ? d.used_pct : typeof d.life_left_pct === "number" ? 100 - d.life_left_pct : null);
+  const al = (state.data.alerts || []).filter((a) => a.source === "disks");
+  const crit = al.filter((a) => a.level === "critical").length, warn = al.filter((a) => a.level === "warning").length;
+  const temps = list.map((d) => d.temp_c).filter((t) => typeof t === "number");
+  const wear = list.map(used).filter((u) => typeof u === "number");
+  const unsafe = list.reduce((n, d) => n + (d.unsafe_shutdowns || 0), 0);
+  const hot = temps.length ? Math.max(...temps) : null, worn = wear.length ? Math.max(...wear) : null;
+  return [
+    kpiRow(
+      kpi({ ico: "disk", tone: crit ? "crit" : warn ? "warn" : "ok", label: "Disks", value: crit || warn ? `${crit + warn}` : "Healthy",
+        unit: crit || warn ? (crit + warn === 1 ? "problem" : "problems") : "", foot: `${list.length} disks on ${new Set(list.map((d) => d.node)).size} nodes` }),
+      kpi({ ico: "thermometer", tone: hot >= 70 ? "crit" : hot >= 60 ? "warn" : "teal", label: "Hottest", value: hot == null ? "–" : `${hot}`, unit: "°C", foot: "warn 70 · critical 80" }),
+      kpi({ ico: "gauge", tone: worn >= 80 ? "warn" : "teal", label: "Most worn", value: worn == null ? "–" : `${worn}%`, foot: "of rated life used" }),
+      kpi({ ico: "power", tone: "teal", label: "Unsafe shutdowns", value: `${unsafe.toLocaleString()}`, foot: "all disks · power cuts, hard resets" })),
+    al.length ? section("Disk alerts", `${al.length} open`, alertList(al)) : null,
+    disksSection("Proxmox nodes"),
+  ];
+};
 
 VIEW_FN.compute = () => {
   const px = src("proxmox");
@@ -927,7 +961,8 @@ VIEW_FN.compute = () => {
         h("div", { class: "stack" }, list.map((s) => h("div", {},
           h("div", { class: "meter-label" }, h("span", { text: s.shared ? "all nodes" : s.node }), h("b", { text: `${bytes(s.disk)} / ${bytes(s.maxdisk)}` })),
           meter(frac(s.disk, s.maxdisk), undefined, 0.75, 0.85))))), name))))),
-    disksSection(),
+    state.data?.sources?.disks ? h("a", { href: "#disks", class: "card disk-link" }, icon("disk"),
+      h("span", { text: "Disk health (S.M.A.R.T.) has its own page" }), icon("chevron")) : null,
     section("Replication", replFail ? `${replFail} failing` : "all healthy",
       h("div", { class: "card flush" }, table(["Job", "Guest", "Target", "Last sync", "Status"], px.replication.map((r) => [
         h("span", { class: "mono", text: r.id }), `${r.guest} ${guestName[String(r.guest)] || ""}`, r.target, ago(r.last_sync),
