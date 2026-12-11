@@ -70,6 +70,10 @@ def build(cache: dict, alerts: list[dict], updates: list[dict], *, site: str, ve
             "replication_failing": [r.get("id") for r in px.get("replication", []) if r.get("fail_count")],
         }
 
+    un = _data(cache, "unas")
+    if un:
+        out["unas"] = {"pools": un.get("pools", []), "disks": un.get("disks", [])}   # already without serials
+
     dk = _data(cache, "disks")
     if dk:
         out["disks"] = [

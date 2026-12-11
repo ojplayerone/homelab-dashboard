@@ -216,7 +216,7 @@ Then delete the local copy. The CA lives in the `caddy_data` volume: back it up,
 | UniFi Protect | Cameras, sensors, lights, chimes, batteries | UniFi Protect API |
 | UniFi Drive | NAS status + share and datastore usage | UniFi Network, Proxmox, PBS (Drive has no public API yet) |
 | Proxmox | Cluster, nodes, storage, replication | Proxmox VE |
-| Disks (bottom of the sidebar) | S.M.A.R.T. of every node's physical disks: health, life used, temperature, power-on time, unsafe shutdowns, errors. The entry turns amber/red on a disk problem | Proxmox VE (same read-only token) |
+| Disks (bottom of the sidebar) | S.M.A.R.T. of every node's physical disks, plus the UNAS pool (RAID, cache, scrub) and every drive bay: health, life used, temperature, power-on time, bad sectors, risk reasons. The entry turns amber/red on a disk problem | Proxmox VE (same read-only token); UniFi Drive (API key on the UNAS, unofficial endpoint) |
 | VMs | VMs and LXC containers with last backup | Proxmox VE + PBS |
 | Containers | Docker containers per host | Portainer |
 | Backups | Datastores, backup age per guest | PBS |

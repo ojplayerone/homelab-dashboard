@@ -418,3 +418,49 @@ def test_smart_parse_and_alerts(monkeypatch):
     # unreadable disk list: a warning, not an outage
     monkeypatch.setitem(main._cache, "disks", {"ok": False, "error": "timed out", "data": None})
     assert [a["level"] for a in main._alerts() if a["source"] == "disks"] == ["warning"]
+
+
+def test_unas_parse_and_alerts(monkeypatch):
+    """UniFi Drive: storage answer -> pools/disks without serials; degraded RAID, at-risk and hot drives alert."""
+    from app import main
+    from app.connectors import unas
+
+    raw = {
+        "pools": [{"number": 1, "status": "fullyOperational", "dataStatus": "fullyOperational", "capacity": 100,
+                   "usage": 20, "raidGroups": [{"isSSDCache": False, "currentLevel": "raid5", "currentProtection": 1,
+                                                "expectedProtection": 1},
+                                               {"isSSDCache": True, "currentLevel": "raid0", "currentProtection": 0}],
+                   "cache": {"status": "fullyOperational", "mode": "readOnly"},
+                   "dataScrubbing": {"status": "idle", "lastTaskRun": {"status": "optimal"}}}],
+        "disks": [{"slotId": "1", "type": "HDD", "model": "ST12000", "state": "optimal", "temperature": 29,
+                   "powerOnHours": 4552, "badSectorCount": 0, "uncorrectableSectorCount": 0, "riskReasons": "",
+                   "serial": "SECRET1", "healthScore": 5}],
+        "cacheSlots": [{"slotId": "1", "type": "SSD", "model": "KIOXIA", "state": "optimal", "temperature": 37,
+                        "lifeSpan": 99, "serial": "SECRET2"}, {"slotId": "2"}],
+    }
+    got = unas.parse(raw)
+    assert "SECRET" not in str(got)
+    assert [d["slot"] for d in got["disks"]] == ["1", "1"] and got["disks"][1]["cache"] is True
+    assert got["pools"][0]["raid"] == [{"level": "raid5", "can_lose": 1, "expected_can_lose": 1, "progress": None}]
+    assert got["disks"][0]["life_left_pct"] is None and got["disks"][1]["life_left_pct"] == 99
+    try:
+        unas.parse({"error": "nope"})
+        raise AssertionError("should fail")
+    except Exception as exc:  # noqa: BLE001
+        assert "changed" in str(exc)
+
+    monkeypatch.setitem(main._cache, "unas", {"ok": True, "data": got})
+    assert not [a for a in main._alerts() if a["source"] == "unas"]          # healthy: silent
+
+    sick = unas.parse({**raw,
+                       "pools": [{**raw["pools"][0], "status": "degraded",
+                                  "raidGroups": [{"currentLevel": "raid5", "currentProtection": 0,
+                                                  "expectedProtection": 1}]}],
+                       "disks": [{**raw["disks"][0], "state": "failed", "riskReasons": ["smartFailure"],
+                                  "badSectorCount": 3, "temperature": 52}]})
+    monkeypatch.setitem(main._cache, "unas", {"ok": True, "data": sick})
+    al = {a["text"].split(": ", 1)[1]: a["level"] for a in main._alerts() if a["source"] == "unas"}
+    assert al["degraded (data fullyOperational)"] == "critical"
+    assert al["raid5 can lose 0 drive(s), expected 1 (degraded or rebuilding)"] == "critical"
+    assert al["failed"] == "critical" and al["at risk (smartFailure)"] == "critical"
+    assert al["3 bad sector(s)"] == "warning" and al["52 °C"] == "warning"

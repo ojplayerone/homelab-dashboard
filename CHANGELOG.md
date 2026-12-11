@@ -5,6 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-11
+
+### Added
+- **UniFi Drive (UNAS) disk health** on the Disks page: pool status, RAID level and how many drive failures it survives, SSD cache, last data scrub, capacity, and every drive bay and cache slot (health, life used for SSDs, temperature, power-on time, bad sectors, UniFi's own risk reasons). Uses an API key created on the UNAS console (`unas:` in `config.yaml`, key as `UNAS_API_KEY` in `.env`). UniFi Drive has no official API yet, so this reads the endpoint its own web UI uses, read-only; if an update changes it, the page says "can't read UniFi Drive" instead of showing wrong data. Serial numbers and internal IDs are dropped in the connector.
+- UNAS alerts: pool not fully operational, RAID redundancy at zero, a drive not optimal or at risk, uncorrectable sectors (critical); redundancy below expected (rebuilding), bad sectors, SSD cache problem, failed scrub, SSD life at 30% or less, hot drives (HDD 50 °C / SSD 70 °C, configurable) (warning). They colour the Disks entry like the Proxmox disk alerts.
+- `unas` in `/api/v1/summary`.
+
 ## [1.10.0] - 2026-12-11
 
 ### Added
@@ -183,7 +190,7 @@ Tested on a real lab: 3-node Proxmox VE cluster, PBS, two Portainer CE instances
 - Demo mode with generic sample data.
 - Dependabot for pip, Docker and GitHub Actions; CI with lint, tests and Docker build.
 
-[Unreleased]: https://github.com/ojplayerone/labsight/compare/v1.10.0...HEAD
+[Unreleased]: https://github.com/ojplayerone/labsight/compare/v1.11.0...HEAD
 [1.4.0]: https://github.com/ojplayerone/labsight/compare/v1.3.1...v1.4.0
 [1.3.1]: https://github.com/ojplayerone/labsight/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/ojplayerone/labsight/compare/v1.2.2...v1.3.0

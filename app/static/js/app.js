@@ -76,7 +76,7 @@ const VIEWS = [
   { id: "updates", label: "Updates", icon: "download", group: "_alerts" },
 ];
 // Where each alert source lives, so an alert can link to its page.
-const SOURCE_VIEW = { pve_updates: "updates", portainer_updates: "updates", proxmox: "compute", disks: "disks", pbs: "backups", portainer: "containers", docker: "containers", unifi: "network",
+const SOURCE_VIEW = { pve_updates: "updates", portainer_updates: "updates", proxmox: "compute", disks: "disks", unas: "disks", pbs: "backups", portainer: "containers", docker: "containers", unifi: "network",
   protect: "protect", github: "github", websites: "websites", homeassistant: "home", services: "services", mcp: "mcp" };
 const state = {
   data: null, view: "overview", lastOk: 0, loading: false,
@@ -271,8 +271,8 @@ function renderNav() {
     icon(crit ? "octagon" : alerts.length ? "alert" : "bell"), h("span", { text: "Alerts" }),
     alerts.length ? h("span", { class: "alert-count", text: alerts.length > 99 ? "99+" : alerts.length }) : h("span", { class: "alert-ok", text: "0" })));
   // Disks: own entry, coloured by the worst open disk alert (info, e.g. unsafe shutdowns, stays calm).
-  if ((state.data?.configured || []).includes("disks")) {
-    const dAl = alerts.filter((a) => a.source === "disks" && a.level !== "info");
+  if ((state.data?.configured || []).some((c) => c === "disks" || c === "unas")) {
+    const dAl = alerts.filter((a) => (a.source === "disks" || a.source === "unas") && a.level !== "info");
     const dCrit = dAl.some((a) => a.level === "critical");
     const dTone = !dAl.length ? "clear" : dCrit ? "crit" : "warn";
     nav.append(h("a", { href: "#disks", class: `nav-alerts nav-disks ${dTone} ${state.view === "disks" ? "active" : ""}`,
@@ -912,12 +912,54 @@ function disksSection(title = "Disks") {
       rows, entry.ok === false ? `Can't read disk health: ${entry.error}` : "No physical disks reported")));
 }
 
+// UniFi Drive (UNAS): pool / RAID / cache line + one row per bay and cache slot (source "unas").
+function unasSection() {
+  const entry = state.data?.sources?.unas;
+  if (!entry) return null;
+  const d = entry.data || {};
+  const pools = d.pools || [], disks = d.disks || [];
+  const okState = (s) => ["optimal", "normal", "healthy"].includes(s);
+  const bad = (x) => !okState(x.state) || x.risks?.length || x.bad_sectors || x.uncorrectable;
+  const human = (s) => String(s || "–").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
+  const poolCards = pools.map((p) => {
+    const g = p.raid?.[0] || {};
+    const degraded = typeof g.can_lose === "number" && typeof g.expected_can_lose === "number" && g.can_lose < g.expected_can_lose;
+    const poolOk = p.status === "fullyOperational";
+    return h("div", { class: "card unas-pool" },
+      h("div", { class: "unas-pool-row" },
+        h("b", { text: `Pool ${p.number ?? ""}` }),
+        pill(poolOk ? "fully operational" : human(p.status), poolOk ? "ok" : "crit"),
+        h("span", { text: `${String(g.level || "").toUpperCase()} · survives ${g.can_lose ?? "?"} drive failure${g.can_lose === 1 ? "" : "s"}` }),
+        degraded ? pill(`degraded (expected ${g.expected_can_lose})`, "warn") : null,
+        p.cache ? h("span", { class: "muted", text: `SSD cache ${human(p.cache.mode)} · ${human(p.cache.status)}` }) : null,
+        p.scrub ? h("span", { class: "muted", text: `last scrub ${human(p.scrub.last || p.scrub.status)}` }) : null),
+      p.capacity ? meter(p.usage / p.capacity, `${bytes(p.usage)} of ${bytes(p.capacity)}`, 0.8, 0.9) : null);
+  });
+  const rows = disks.map((x) => [
+    x.cache ? `Cache ${x.slot}` : `Bay ${x.slot}`,
+    h("div", { class: "disk-name" }, h("b", { text: x.model || x.type }), h("small", { class: "mono", text: `${x.type} · ${bytes(x.size)}${x.hot_spare ? " · hot spare" : ""}` })),
+    pill(okState(x.state) ? "healthy" : human(x.state), bad(x) ? "crit" : "ok"),
+    typeof x.life_left_pct === "number" ? meter((100 - x.life_left_pct) / 100, `${100 - x.life_left_pct}%`, 0.7, 0.9) : h("span", { class: "muted", text: "n/a (HDD)" }),
+    typeof x.temp_c === "number" ? h("span", { class: x.temp_c >= (x.type === "HDD" ? 58 : 80) ? "t-crit" : x.temp_c >= (x.type === "HDD" ? 50 : 70) ? "t-warn" : "", text: `${x.temp_c} °C` }) : "–",
+    x.power_on_hours != null ? h("span", { title: `${x.power_on_hours.toLocaleString()} hours`, text: `${(x.power_on_hours / 8766).toFixed(1)} y` }) : "–",
+    (x.bad_sectors || x.uncorrectable) ? pill(`${(x.bad_sectors || 0) + (x.uncorrectable || 0)}`, "crit") : h("span", { class: "muted", text: "0" }),
+    x.risks?.length ? pill(x.risks.join(", "), "crit") : h("span", { class: "muted", text: "none" }),
+  ]);
+  const problems = disks.filter(bad).length + pools.filter((p) => p.status !== "fullyOperational").length;
+  return section("UniFi Drive (UNAS)", entry.ok === false ? "can't read UniFi Drive" : problems ? `${problems} need attention` : `${disks.length} healthy`,
+    ...poolCards,
+    h("div", { class: "card flush" }, table(["Slot", "Drive", "Health", "Life used", "Temp", "Power-on", "Bad sectors", "Risk"],
+      rows, entry.ok === false ? `Can't read UniFi Drive: ${entry.error}` : "No drives reported")));
+}
+
 VIEW_FN.disks = () => {
   const entry = state.data?.sources?.disks;
-  const list = (entry?.data?.disks || []).filter((d) => !d.error);
-  if (!entry) return [h("div", { class: "card" }, h("p", { text: "Disk health needs Proxmox connected (proxmox.smart in config.yaml)." }))];
+  const uEntry = state.data?.sources?.unas;
+  const uDisks = uEntry?.data?.disks || [];
+  const list = [...(entry?.data?.disks || []).filter((d) => !d.error), ...uDisks];
+  if (!entry && !uEntry) return [h("div", { class: "card" }, h("p", { text: "Disk health needs Proxmox (proxmox.smart) or UniFi Drive (unas) in config.yaml." }))];
   const used = (d) => (typeof d.used_pct === "number" ? d.used_pct : typeof d.life_left_pct === "number" ? 100 - d.life_left_pct : null);
-  const al = (state.data.alerts || []).filter((a) => a.source === "disks");
+  const al = (state.data.alerts || []).filter((a) => a.source === "disks" || a.source === "unas");
   const crit = al.filter((a) => a.level === "critical").length, warn = al.filter((a) => a.level === "warning").length;
   const temps = list.map((d) => d.temp_c).filter((t) => typeof t === "number");
   const wear = list.map(used).filter((u) => typeof u === "number");
@@ -926,12 +968,14 @@ VIEW_FN.disks = () => {
   return [
     kpiRow(
       kpi({ ico: "disk", tone: crit ? "crit" : warn ? "warn" : "ok", label: "Disks", value: crit || warn ? `${crit + warn}` : "Healthy",
-        unit: crit || warn ? (crit + warn === 1 ? "problem" : "problems") : "", foot: `${list.length} disks on ${new Set(list.map((d) => d.node)).size} nodes` }),
-      kpi({ ico: "thermometer", tone: hot >= 70 ? "crit" : hot >= 60 ? "warn" : "teal", label: "Hottest", value: hot == null ? "–" : `${hot}`, unit: "°C", foot: "warn 70 · critical 80" }),
+        unit: crit || warn ? (crit + warn === 1 ? "problem" : "problems") : "",
+        foot: `${list.length} drives · ${[entry ? `${new Set((entry.data?.disks || []).map((d) => d.node)).size} nodes` : "", uEntry ? "UNAS" : ""].filter(Boolean).join(" + ")}` }),
+      kpi({ ico: "thermometer", tone: hot >= 70 ? "crit" : hot >= 60 ? "warn" : "teal", label: "Hottest", value: hot == null ? "–" : `${hot}`, unit: "°C", foot: "NVMe warn 70 · HDD warn 50" }),
       kpi({ ico: "gauge", tone: worn >= 80 ? "warn" : "teal", label: "Most worn", value: worn == null ? "–" : `${worn}%`, foot: "of rated life used" }),
-      kpi({ ico: "power", tone: "teal", label: "Unsafe shutdowns", value: `${unsafe.toLocaleString()}`, foot: "all disks · power cuts, hard resets" })),
+      kpi({ ico: "power", tone: "teal", label: "Unsafe shutdowns", value: `${unsafe.toLocaleString()}`, foot: "Proxmox disks · power cuts, hard resets" })),
     al.length ? section("Disk alerts", `${al.length} open`, alertList(al)) : null,
     disksSection("Proxmox nodes"),
+    unasSection(),
   ];
 };
 

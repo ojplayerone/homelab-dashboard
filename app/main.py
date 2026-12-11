@@ -23,14 +23,14 @@ from pydantic import BaseModel
 
 from . import alerting, auth, demo, summary
 from .config import load_lab_config, settings
-from .connectors import github, homeassistant, mcp, pbs, portainer, protect, proxmox, services, unifi, websites
+from .connectors import github, homeassistant, mcp, pbs, portainer, protect, proxmox, services, unas, unifi, websites
 from .connectors.base import ConnectorError
 
 log = logging.getLogger("labsight")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
 STATIC = Path(__file__).parent / "static"
-VERSION = "1.10.0"
+VERSION = "1.11.0"
 
 problems = settings.validate()
 if problems:
@@ -191,6 +191,8 @@ def _sources() -> dict[str, SourceFn]:
         s["websites"] = lambda: websites.fetch(lab["websites"], lab.get("github"))
     if lab.get("mcp"):
         s["mcp"] = lambda: mcp.fetch(lab["mcp"])
+    if lab.get("unas"):
+        s["unas"] = lambda: unas.fetch(lab["unas"])
     return s
 
 
@@ -202,6 +204,7 @@ _cache: dict[str, dict[str, Any]] = {}
 TTL = {
     "pve_updates": 1800,        # Proxmox refreshes its package list once a day anyway
     "disks": max(300, int(_smart_cfg().get("refresh_seconds", 1800))),  # S.M.A.R.T. changes slowly
+    "unas": max(120, int((lab.get("unas") or {}).get("refresh_seconds", 600))),
     "portainer_updates": 3600,  # each check asks the image registries
     "github": max(60, int((lab.get("github") or {}).get("refresh_seconds", 300))),
     "websites": max(60, int((lab.get("websites") or {}).get("refresh_seconds", 300))),
@@ -290,6 +293,49 @@ def _disk_alerts(add: Callable[..., None]) -> None:
                     f"unsafe:{key}")
 
 
+def _unas_alerts(add: Callable[..., None]) -> None:
+    """UniFi Drive: pool not fully operational, RAID protection below expected, failed scrub, drive problems."""
+    cfg = lab.get("unas") or {}
+    # HDDs are rated to ~60 °C, NVMe cache SSDs to ~70 °C+, so they get their own limits.
+    hdd = int(cfg.get("hdd_temp_warn_c", 50)), int(cfg.get("hdd_temp_crit_c", 58))
+    ssd = int(cfg.get("ssd_temp_warn_c", 70)), int(cfg.get("ssd_temp_crit_c", 80))
+    data = (_cache.get("unas") or {}).get("data") or {}
+    for p in data.get("pools", []):
+        pool = f"UNAS pool {p.get('number') or ''}".strip()
+        if p.get("status") != "fullyOperational" or p.get("data_status") not in ("fullyOperational", None):
+            add("critical", "unas", f"{pool}: {p.get('status')} (data {p.get('data_status')})",
+                f"pool:{p.get('number')}")
+        for g in p.get("raid", []):
+            lose, want = g.get("can_lose"), g.get("expected_can_lose")
+            if isinstance(lose, int) and isinstance(want, int) and lose < want:
+                add("critical" if lose == 0 else "warning", "unas",
+                    f"{pool}: {g.get('level')} can lose {lose} drive(s), expected {want} "
+                    "(degraded or rebuilding)", f"redundancy:{p.get('number')}")
+        if (p.get("cache") or {}).get("status") not in (None, "fullyOperational"):
+            add("warning", "unas", f"{pool}: SSD cache {p['cache']['status']}", f"cache:{p.get('number')}")
+        last = (p.get("scrub") or {}).get("last")
+        if last and last not in ("optimal", "success", "completed"):
+            add("warning", "unas", f"{pool}: last data scrub {last}", f"scrub:{p.get('number')}")
+    for d in data.get("disks", []):
+        name = f"UNAS {'cache slot' if d.get('cache') else 'bay'} {d['slot']} ({d.get('model') or d.get('type')})"
+        key = f"{'c' if d.get('cache') else 'b'}{d['slot']}"
+        if d.get("state") not in ("optimal", "normal", "healthy") and not d.get("hot_spare"):
+            add("critical", "unas", f"{name}: {d.get('state')}", f"state:{key}")
+        if d.get("risks"):
+            add("critical", "unas", f"{name}: at risk ({', '.join(d['risks'][:3])})", f"risk:{key}")
+        for k, what in (("bad_sectors", "bad"), ("uncorrectable", "uncorrectable")):
+            if d.get(k):
+                add("critical" if k == "uncorrectable" else "warning", "unas", f"{name}: {d[k]} {what} sector(s)",
+                    f"{k}:{key}")
+        if isinstance(d.get("life_left_pct"), int) and d["life_left_pct"] <= 30:
+            add("critical" if d["life_left_pct"] <= 10 else "warning", "unas",
+                f"{name}: {d['life_left_pct']}% of rated life left", f"life:{key}")
+        warn, crit = hdd if d.get("type") == "HDD" else ssd
+        t = d.get("temp_c")
+        if isinstance(t, int) and t >= warn:
+            add("critical" if t >= crit else "warning", "unas", f"{name}: {t} °C", f"temp:{key}")
+
+
 def _alerts() -> list[dict]:
     out: list[dict] = []
     now = time.time()
@@ -301,8 +347,8 @@ def _alerts() -> list[dict]:
     for name, entry in _cache.items():
         if not entry.get("ok"):
             level = "warning" if name.endswith("_updates") else "critical"
-            if name in ("mcp", "disks"):
-                level = "warning"  # the AI helper or the disk-health check being down is not an outage
+            if name in ("mcp", "disks", "unas"):
+                level = "warning"  # the AI helper or a disk-health check being down is not an outage
             if entry.get("error") == homeassistant.WAITING:
                 level = "info"  # just restarted: HA pushes within stale_after
             add(level, name, f"Cannot reach {name.replace('_', ' ')}: {entry.get('error')}", "unreachable")
@@ -327,6 +373,7 @@ def _alerts() -> list[dict]:
         for t in px.get("failed_tasks", [])[:5]:
             add("warning", "proxmox", f"Task {t['type']} {t.get('id') or ''} on {t['node']} failed: {t['status']}")
     _disk_alerts(add)
+    _unas_alerts(add)
     pb = (_cache.get("pbs") or {}).get("data") or {}
     max_age = float(lab.get("pbs", {}).get("max_backup_age_hours", 26)) * 3600
     for b in pb.get("backups", []):
@@ -628,7 +675,7 @@ PAGES = ("overview", "network", "protect", "drive", "compute", "vms", "container
          "github", "websites", "home", "mcp", "services", "notes")
 UNIFI_PAGES = ("network", "protect", "drive")
 # Sources a page owns: turning the page "off" stops polling these (no data, alerts or updates).
-OWNS = {"network": ("unifi",), "protect": ("protect",),
+OWNS = {"network": ("unifi",), "protect": ("protect",), "drive": ("unas",),
         "compute": ("proxmox", "pve_updates", "disks"), "containers": ("portainer", "portainer_updates"),
         "backups": ("pbs",), "github": ("github",), "websites": ("websites",), "home": ("homeassistant",),
         "mcp": ("mcp",), "services": ("services",)}

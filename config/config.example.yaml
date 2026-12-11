@@ -108,3 +108,14 @@ services:                                 # tiles on the Services page + up/down
   # check: false     -> show the tile without an up/down check
   # check_url: ...   -> check a different URL than the one the tile opens
   # icons: server archive box network home globe image play activity chart terminal shield disk wifi router book
+
+# UniFi Drive (UNAS): pool, RAID redundancy, SSD cache, scrub and every drive bay (Disks page).
+# UniFi Drive has no official API yet; this reads the endpoint its own web UI uses, read-only.
+# API key: on the UNAS console, Settings > Control Plane > Integrations > Create API Key.
+#unas:
+#  url: https://<UNAS-IP>
+#  api_key: ${UNAS_API_KEY}
+#  verify_tls: false                     # the UNAS uses a self-signed certificate
+#  refresh_seconds: 600
+#  hdd_temp_warn_c: 50                   # HDD limits (critical 58); SSDs use ssd_temp_warn_c 70 / ssd_temp_crit_c 80
+#  hdd_temp_crit_c: 58

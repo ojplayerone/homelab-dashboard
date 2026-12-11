@@ -266,6 +266,24 @@ def disks() -> dict:
     ]}
 
 
+def unas() -> dict:
+    def hdd(slot, temp):
+        return {"slot": str(slot), "cache": False, "type": "HDD", "model": "ST12000NM021J", "size": 12_000_138_625_024,
+                "state": "optimal", "temp_c": temp, "power_on_hours": 4552, "bad_sectors": 0, "uncorrectable": 0,
+                "smart_read_errors": 0, "life_left_pct": None, "health_score": 5, "risks": [], "hot_spare": False}
+
+    def ssd(slot, hours):
+        return {"slot": str(slot), "cache": True, "type": "SSD", "model": "KIOXIA KXG80 1TB", "size": 1_024_209_543_168,
+                "state": "optimal", "temp_c": 37, "power_on_hours": hours, "bad_sectors": 0, "uncorrectable": 0,
+                "smart_read_errors": 0, "life_left_pct": 99, "health_score": 5, "risks": [], "hot_spare": False}
+    return {"pools": [{"number": 1, "status": "fullyOperational", "data_status": "fullyOperational",
+                       "capacity": 35_800_000_000_000, "usage": 7_900_000_000_000,
+                       "raid": [{"level": "raid5", "can_lose": 1, "expected_can_lose": 1, "progress": None}],
+                       "cache": {"status": "fullyOperational", "mode": "readOnly"},
+                       "scrub": {"status": "idle", "last": "optimal", "last_at": None, "next": None}}],
+            "disks": [hdd(1, 28), hdd(2, 29), hdd(3, 29), hdd(4, 29), ssd(1, 8373), ssd(2, 6402)]}
+
+
 def portainer_updates() -> dict:
     return {"instances": [
         {"name": "docker-host", "url": "https://192.168.1.50:9443", "server": "2.45.4", "latest": "2.46.0", "update": True,
@@ -290,4 +308,4 @@ def mcp() -> dict:
 
 SOURCES = {"websites": websites, "proxmox": proxmox, "pbs": pbs, "portainer": portainer, "homeassistant": homeassistant,
            "unifi": unifi, "protect": protect, "github": github, "services": services, "mcp": mcp,
-           "pve_updates": pve_updates, "portainer_updates": portainer_updates, "disks": disks}
+           "pve_updates": pve_updates, "portainer_updates": portainer_updates, "disks": disks, "unas": unas}
