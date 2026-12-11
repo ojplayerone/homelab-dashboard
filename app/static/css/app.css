@@ -640,3 +640,4 @@ a.card.disk-link:hover { color: var(--text); }
 a.card.disk-link svg:last-child { margin-left: auto; width: 16px; height: 16px; }
 .card.unas-pool { display: flex; flex-direction: column; gap: 10px; padding: 14px 18px; margin-bottom: 12px; }
 .unas-pool-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.nowrap { white-space: nowrap; }

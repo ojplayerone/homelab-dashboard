@@ -881,6 +881,19 @@ VIEW_FN.overview = () => {
   ];
 };
 
+// Power-on time, readable at a glance: "259 h · 11 d" under a year, "1.2 y · 438 d" after; exact hours on hover.
+function powerOnText(hours) {
+  if (typeof hours !== "number" || hours < 0) return "–";
+  const days = Math.floor(hours / 24);
+  if (hours < 48) return `${hours} h`;
+  if (hours < 8766) return `${hours.toLocaleString()} h · ${days} d`;
+  return `${(hours / 8766).toFixed(1)} y · ${days.toLocaleString()} d`;
+}
+function powerOn(hours) {
+  if (typeof hours !== "number") return "–";
+  return h("span", { class: "nowrap", title: `${hours.toLocaleString()} hours (${(hours / 24).toFixed(1)} days)`, text: powerOnText(hours) });
+}
+
 // S.M.A.R.T. per physical disk (source "disks", checked every 30 min).
 function disksSection(title = "Disks") {
   const entry = state.data?.sources?.disks;
@@ -903,7 +916,7 @@ function disksSection(title = "Disks") {
     pill(d.health === "PASSED" || d.health === "OK" ? "healthy" : d.health.toLowerCase(), bad(d) ? "crit" : d.health === "UNKNOWN" ? "off" : "ok"),
     typeof used(d) === "number" ? meter(used(d) / 100, `${used(d)}%`, 0.8, 1) : "–",
     temp(d.temp_c),
-    d.power_on_hours != null ? h("span", { title: `${num(d.power_on_hours)} hours`, text: `${(d.power_on_hours / 8766).toFixed(1)} y` }) : "–",
+    powerOn(d.power_on_hours),
     num(d.unsafe_shutdowns),
     errs(d),
   ]);
@@ -941,7 +954,7 @@ function unasSection() {
     pill(okState(x.state) ? "healthy" : human(x.state), bad(x) ? "crit" : "ok"),
     typeof x.life_left_pct === "number" ? meter((100 - x.life_left_pct) / 100, `${100 - x.life_left_pct}%`, 0.7, 0.9) : h("span", { class: "muted", text: "n/a (HDD)" }),
     typeof x.temp_c === "number" ? h("span", { class: x.temp_c >= (x.type === "HDD" ? 58 : 80) ? "t-crit" : x.temp_c >= (x.type === "HDD" ? 50 : 70) ? "t-warn" : "", text: `${x.temp_c} °C` }) : "–",
-    x.power_on_hours != null ? h("span", { title: `${x.power_on_hours.toLocaleString()} hours`, text: `${(x.power_on_hours / 8766).toFixed(1)} y` }) : "–",
+    powerOn(x.power_on_hours),
     (x.bad_sectors || x.uncorrectable) ? pill(`${(x.bad_sectors || 0) + (x.uncorrectable || 0)}`, "crit") : h("span", { class: "muted", text: "0" }),
     x.risks?.length ? pill(x.risks.join(", "), "crit") : h("span", { class: "muted", text: "none" }),
   ]);

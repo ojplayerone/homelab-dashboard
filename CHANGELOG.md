@@ -5,6 +5,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.11.1] - 2026-12-11
+
+### Changed
+- Disks page: power-on time reads at a glance: hours and days under a year ("4,557 h · 189 d"), years and days after ("1.2 y · 438 d"); hover for exact hours. Newer disks no longer show "0.0 y".
+
 ## [1.11.0] - 2026-12-11
 
 ### Added
@@ -190,7 +195,7 @@ Tested on a real lab: 3-node Proxmox VE cluster, PBS, two Portainer CE instances
 - Demo mode with generic sample data.
 - Dependabot for pip, Docker and GitHub Actions; CI with lint, tests and Docker build.
 
-[Unreleased]: https://github.com/ojplayerone/labsight/compare/v1.11.0...HEAD
+[Unreleased]: https://github.com/ojplayerone/labsight/compare/v1.11.1...HEAD
 [1.4.0]: https://github.com/ojplayerone/labsight/compare/v1.3.1...v1.4.0
 [1.3.1]: https://github.com/ojplayerone/labsight/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/ojplayerone/labsight/compare/v1.2.2...v1.3.0
