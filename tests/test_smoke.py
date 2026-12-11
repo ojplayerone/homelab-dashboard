@@ -312,7 +312,7 @@ def test_sidebar(client, tmp_path, monkeypatch):
     sb = r["sidebar"]
     assert r["saved"] and (tmp_path / "sidebar.json").exists()
     assert sb["groups"] == [{"id": "infra", "label": "Infrastructure", "items": ["compute", "vms", "services"]}]
-    assert sb["children"] == {"unifi": ["protect", "network", "drive"]}
+    assert "children" not in sb
     assert sb["hidden"] == {"github": "off", "backups": "hide"}       # overview can't be hidden
     assert sb["shown"] == ["home"]                                    # hidden wins over shown
     assert main._off_sources() == {"github"}
@@ -322,6 +322,26 @@ def test_sidebar(client, tmp_path, monkeypatch):
     assert "pbs" in d["sources"]                                      # only hidden: still polled
     assert client.post("/api/sidebar", json={}, headers=HDR).json()["sidebar"] == {}   # reset
     assert "github" in client.get("/api/data?force=true").json()["sources"]
+
+
+def test_sidebar_migrates_unifi_parent(client, tmp_path, monkeypatch):
+    """1.9.0: the old "unifi" parent becomes its three pages, in its saved order, in place."""
+    from app import main
+
+    monkeypatch.setattr(main, "SIDEBAR_FILE", tmp_path / "sidebar.json")
+    monkeypatch.setattr(main, "DATA_DIR", tmp_path)
+    login(client)
+    old = {
+        "groups": [{"id": "infra", "label": "Infra", "items": ["unifi", "compute", "network"]}],
+        "children": {"unifi": ["protect", "network", "drive"]},
+        "hidden": {"unifi": "off", "protect": "hide"},
+    }
+    sb = client.post("/api/sidebar", json=old, headers=HDR).json()["sidebar"]
+    assert sb["groups"][0]["items"] == ["protect", "network", "drive", "compute"]
+    assert sb["hidden"] == {"protect": "hide", "network": "off", "drive": "off"}   # own setting wins
+    assert "unifi" in main._off_sources() and "protect" not in main._off_sources()
+    assert main._clean_sidebar({"groups": [{"id": "a", "label": "A", "items": ["unifi"]}]})["groups"][0]["items"] \
+        == ["network", "protect", "drive"]
 
 
 def test_websites_connector(monkeypatch):
@@ -356,3 +376,45 @@ def test_websites_in_demo(client):
     d = client.get("/api/data").json()
     assert d["sources"]["websites"]["ok"]
     assert d["sources"]["websites"]["data"]["sites"][0]["cloudflare"]["domain"]["auto_renew"] is True
+
+
+def test_smart_parse_and_alerts(monkeypatch):
+    """Disk health: NVMe text + ATA attributes parsed; failing/worn/hot disks alert, healthy ones don't."""
+    from app import main
+    from app.connectors.proxmox import parse_smart
+
+    nvme = parse_smart({"type": "text", "text": "Critical Warning:   0x04\nTemperature:  74 Celsius\n"
+                        "Available Spare:  9%\nAvailable Spare Threshold:  10%\nPercentage Used:  85%\n"
+                        "Power On Hours:  10,526\nUnsafe Shutdowns:  39\nMedia and Data Integrity Errors:  2\n"
+                        "Temperature Sensor 1:  99 Celsius"})
+    assert nvme == {"critical_warning": 4, "temp_c": 74, "spare_pct": 9, "spare_threshold_pct": 10, "used_pct": 85,
+                    "power_on_hours": 10526, "unsafe_shutdowns": 39, "media_errors": 2}
+    ata = parse_smart({"type": "ata", "attributes": [{"id": 5, "raw": "8"}, {"id": "194", "raw": "41 (Min/Max 20/45)"},
+                                                     {"id": 197, "raw": "0"}, {"id": "x", "raw": "1"}]})
+    assert ata == {"reallocated": 8, "temp_c": 41, "pending": 0}
+
+    healthy = {"node": "oj", "dev": "/dev/nvme1n1", "model": "990 PRO", "used_for": "ZFS", "serial": "S1",
+               "type": "nvme",
+               "health": "PASSED", "life_left_pct": 99, "used_pct": 1, "temp_c": 38, "spare_pct": 100,
+               "spare_threshold_pct": 10, "media_errors": 0, "critical_warning": 0, "unsafe_shutdowns": 5}
+    sick = {**healthy, "serial": "S2", "dev": "/dev/nvme0n1", "used_for": "BIOS boot", "health": "FAILED", **nvme}
+    monkeypatch.setattr(main, "_unsafe_seen", {})
+    monkeypatch.setitem(main._cache, "disks", {"ok": True, "checked": 1, "data": {"disks": [healthy, sick]}})
+    texts = {a["text"]: a["level"] for a in main._alerts() if a["source"] == "disks"}
+    assert len({t.split(":")[0] for t in texts}) == 1                     # healthy disk: silent
+    got = {t.split(": ", 1)[1]: lvl for t, lvl in texts.items()}
+    assert got["S.M.A.R.T. health FAILED"] == "critical"
+    assert got["NVMe critical warning 0x04"] == "critical"
+    assert got["2 media/data integrity error(s)"] == "critical"
+    assert got["85% of rated life used"] == "warning"
+    assert got["spare blocks at 9% (threshold 10%)"] == "critical"
+    assert got["74 °C"] == "warning"
+    # a new check with more unsafe shutdowns -> info alert; the next unchanged check clears it
+    healthy2 = {**healthy, "unsafe_shutdowns": 7}
+    monkeypatch.setitem(main._cache, "disks", {"ok": True, "checked": 2, "data": {"disks": [healthy2]}})
+    assert any("unsafe shutdowns 5 → 7" in a["text"] and a["level"] == "info" for a in main._alerts())
+    monkeypatch.setitem(main._cache, "disks", {"ok": True, "checked": 3, "data": {"disks": [healthy2]}})
+    assert not any("unsafe" in a["text"] for a in main._alerts())
+    # unreadable disk list: a warning, not an outage
+    monkeypatch.setitem(main._cache, "disks", {"ok": False, "error": "timed out", "data": None})
+    assert [a["level"] for a in main._alerts() if a["source"] == "disks"] == ["warning"]

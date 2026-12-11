@@ -249,6 +249,23 @@ def pve_updates() -> dict:
     return {"nodes": [{"node": f"pve{i}", "error": None, "packages": pk} for i in (1, 2, 3)]}
 
 
+def disks() -> dict:
+    def d(node, dev, model, used_for, size_tb, used, temp, hours, unsafe, life=None):
+        return {"node": node, "dev": dev, "model": model, "serial": f"DEMO{node}{dev[-3:]}", "type": "nvme",
+                "size": int(size_tb * 1e12), "used_for": used_for, "health": "PASSED",
+                "life_left_pct": 100 - used if life is None else life, "critical_warning": 0, "temp_c": temp,
+                "spare_pct": 100, "spare_threshold_pct": 10, "used_pct": used, "power_on_hours": hours,
+                "unsafe_shutdowns": unsafe, "media_errors": 0, "power_cycles": 60}
+    return {"disks": [
+        d("pve1", "/dev/nvme0n1", "Samsung SSD 990 PRO 2TB", "ZFS", 2, 2, 38, 4210, 12),
+        d("pve1", "/dev/nvme1n1", "KIOXIA KXG80 1TB", "BIOS boot", 1, 1, 33, 10526, 39),
+        d("pve2", "/dev/nvme0n1", "Samsung SSD 990 PRO 2TB", "BIOS boot", 2, 3, 41, 6120, 8),
+        d("pve2", "/dev/nvme1n1", "Samsung SSD 990 PRO 2TB", "ZFS", 2, 4, 44, 6120, 8),
+        d("pve3", "/dev/nvme0n1", "Samsung SSD 990 PRO 2TB", "BIOS boot", 2, 2, 36, 5980, 5),
+        d("pve3", "/dev/nvme1n1", "Samsung SSD 980 PRO 2TB", "ZFS", 2, 83, 52, 21400, 61),
+    ]}
+
+
 def portainer_updates() -> dict:
     return {"instances": [
         {"name": "docker-host", "url": "https://192.168.1.50:9443", "server": "2.45.4", "latest": "2.46.0", "update": True,
@@ -273,4 +290,4 @@ def mcp() -> dict:
 
 SOURCES = {"websites": websites, "proxmox": proxmox, "pbs": pbs, "portainer": portainer, "homeassistant": homeassistant,
            "unifi": unifi, "protect": protect, "github": github, "services": services, "mcp": mcp,
-           "pve_updates": pve_updates, "portainer_updates": portainer_updates}
+           "pve_updates": pve_updates, "portainer_updates": portainer_updates, "disks": disks}

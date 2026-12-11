@@ -402,26 +402,6 @@ td.num { font-variant-numeric: tabular-nums; }
 .spark-wrap .spark { height: 56px; }
 .node-stats { gap: 8px; }
 
-/* ---- nested nav (UniFi > Network / Protect / Drive) */
-.nav-parent {
-  display: flex; align-items: center; gap: 11px; padding: 9px 10px; border-radius: 10px; color: var(--text-2);
-  font-weight: 500; background: none; border: 0; cursor: pointer; width: 100%; text-align: left; transition: background .15s;
-}
-.nav-parent:hover { background: var(--surface-2); color: var(--text); }
-.nav-parent.has-active { color: var(--text); }
-.nav-parent .chev { margin-left: auto; width: 15px; height: 15px; color: var(--muted); transition: transform .2s var(--ease); }
-.nav-parent.open .chev { transform: rotate(90deg); }
-.nav-parent .count { margin-left: auto; }
-.nav-parent .count + .chev { margin-left: 6px; }
-.nav a.sub { margin-left: 18px; padding-left: 12px; border-left: 1px solid var(--border); border-radius: 0 10px 10px 0; }
-.nav a.sub.active { border-left-color: var(--accent); }
-@media (max-width: 1000px) {
-  .nav-parent { display: none; }
-  .nav a.sub { margin-left: 0; padding-left: 10px; border-left: 0; border-radius: 10px; }
-}
-@media (max-width: 720px) {
-  .nav a.sub { display: flex; }
-}
 .repo-head { display: flex; align-items: center; gap: 10px; }
 .repo-name { font-weight: 700; font-size: 15px; }
 .repo-desc { color: var(--muted); font-size: 12.5px; margin: 6px 0 14px; min-height: 18px; }
@@ -458,7 +438,7 @@ a.health:hover { text-decoration: none; filter: brightness(1.08); }
 /* keep the whole menu reachable on shorter screens */
 .sidebar { overflow-y: auto; scrollbar-width: thin; }
 @media (max-height: 900px) {
-  .nav a, .nav-parent { padding-top: 7px; padding-bottom: 7px; }
+  .nav a { padding-top: 7px; padding-bottom: 7px; }
   .nav-label { padding-top: 10px; padding-bottom: 4px; }
   .brand { padding-bottom: 10px; }
 }
@@ -589,7 +569,6 @@ body.customizing .sidebar { overflow-y: auto; }
 .nav-edit-line:hover { background: var(--surface-2); }
 .nav-edit-line svg.i { width: 16px; height: 16px; flex: none; }
 .nav-edit-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.nav-edit-kids { margin-left: 16px; padding-left: 6px; border-left: 1px solid var(--border); display: grid; gap: 2px; }
 .drag-h { display: grid; place-items: center; width: 18px; height: 22px; color: var(--muted); cursor: grab; touch-action: none; border-radius: 6px; flex: none; }
 .drag-h:hover { color: var(--text); background: var(--surface-2); }
 .drag-h svg.i { width: 14px !important; height: 14px !important; }
@@ -650,3 +629,8 @@ body.customizing .sidebar { overflow-y: auto; }
 .mcp-track { height: 8px; border-radius: 4px; background: var(--surface-3); overflow: hidden; }
 .mcp-fill { height: 100%; border-radius: 4px; background: var(--accent); }
 @media (max-width: 640px) { .mcp-calls th:nth-child(4), .mcp-calls td:nth-child(4) { display: none; } .mcp-calls td { white-space: nowrap; } .mcp-days { gap: 3px; } .mcp-n { display: none; } .mcp-tool { grid-template-columns: 100px 1fr 30px; } }
+.t-warn { color: var(--warn); font-weight: 600; }
+.t-crit { color: var(--crit); font-weight: 600; }
+.disk-name { display: flex; flex-direction: column; gap: 2px; min-width: 150px; }
+.disk-name b { font-weight: 600; }
+.disk-name small { color: var(--muted); font-size: 11.5px; }

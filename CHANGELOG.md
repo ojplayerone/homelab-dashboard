@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-11
+
+### Added
+- **Disk health (S.M.A.R.T.)** for every node's physical disks, read through the existing read-only Proxmox token (no agent, no root): a **Disks** table on the Proxmox page with health, life used, temperature, power-on time, unsafe shutdowns and errors. Checked every 30 minutes (`proxmox.smart` in `config.yaml`; `false` turns it off).
+- Disk alerts: S.M.A.R.T. health not passed, NVMe critical warning, media/data-integrity errors, spare blocks at or below the threshold (critical); reallocated, pending or uncorrectable sectors, life used at 80%+ and temperature at 70 °C+ (warning, configurable); a rising unsafe-shutdown count (info). Disks are named by model and role (e.g. "ZFS"), because NVMe device names can swap between reboots.
+- `disks` in the read-only API summary (`/api/v1/summary`), without serial numbers or device paths.
+
+### Changed
+- Sidebar: **UniFi Network**, **UniFi Protect** and **UniFi Drive** are now ordinary pages in Infrastructure. The "UniFi" parent, which only opened and closed the three, is gone. Saved sidebars are migrated in place: the three pages take the parent's spot and order, and a hidden or turned-off parent hides or turns off all three.
+
 ## [1.8.0] - 2026-12-10
 
 ### Added
@@ -165,7 +175,7 @@ Tested on a real lab: 3-node Proxmox VE cluster, PBS, two Portainer CE instances
 - Demo mode with generic sample data.
 - Dependabot for pip, Docker and GitHub Actions; CI with lint, tests and Docker build.
 
-[Unreleased]: https://github.com/ojplayerone/labsight/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/ojplayerone/labsight/compare/v1.9.0...HEAD
 [1.4.0]: https://github.com/ojplayerone/labsight/compare/v1.3.1...v1.4.0
 [1.3.1]: https://github.com/ojplayerone/labsight/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/ojplayerone/labsight/compare/v1.2.2...v1.3.0

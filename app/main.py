@@ -30,7 +30,7 @@ log = logging.getLogger("labsight")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
 STATIC = Path(__file__).parent / "static"
-VERSION = "1.8.0"
+VERSION = "1.9.0"
 
 problems = settings.validate()
 if problems:
@@ -150,11 +150,21 @@ async def login_info() -> dict:
 SourceFn = Callable[[], Awaitable[dict]]
 
 
+def _smart_cfg() -> dict:
+    """proxmox.smart in config.yaml: false to turn disk health off, or a dict of thresholds."""
+    raw = (lab.get("proxmox") or {}).get("smart", True)
+    if raw is False:
+        return {"enabled": False}
+    return raw if isinstance(raw, dict) else {}
+
+
 def _sources() -> dict[str, SourceFn]:
     s: dict[str, SourceFn] = {}
     if lab.get("proxmox"):
         s["proxmox"] = lambda: proxmox.fetch(lab["proxmox"])
         s["pve_updates"] = lambda: proxmox.fetch_updates(lab["proxmox"])
+        if _smart_cfg().get("enabled", True):
+            s["disks"] = lambda: proxmox.fetch_disks(lab["proxmox"])
     if lab.get("pbs"):
         s["pbs"] = lambda: pbs.fetch(lab["pbs"])
     if lab.get("portainer"):
@@ -191,6 +201,7 @@ _cache: dict[str, dict[str, Any]] = {}
 # Some sources change slowly or have rate limits, so they refresh less often.
 TTL = {
     "pve_updates": 1800,        # Proxmox refreshes its package list once a day anyway
+    "disks": max(300, int(_smart_cfg().get("refresh_seconds", 1800))),  # S.M.A.R.T. changes slowly
     "portainer_updates": 3600,  # each check asks the image registries
     "github": max(60, int((lab.get("github") or {}).get("refresh_seconds", 300))),
     "websites": max(60, int((lab.get("websites") or {}).get("refresh_seconds", 300))),
@@ -233,6 +244,52 @@ async def _refresh(force: bool = False) -> None:
             _cache[n] = r
 
 
+_unsafe_seen: dict[str, dict] = {}  # serial -> unsafe-shutdown counts at the last two disk checks
+
+
+def _disk_alerts(add: Callable[..., None]) -> None:
+    """S.M.A.R.T.: failing health, wear, spare, temperature, media/sector errors, new unsafe shutdowns."""
+    cfg = _smart_cfg()
+    wear_warn = int(cfg.get("wear_warn_pct", 80))
+    temp_warn, temp_crit = int(cfg.get("temp_warn_c", 70)), int(cfg.get("temp_crit_c", 80))
+    entry = _cache.get("disks") or {}
+    for d in (entry.get("data") or {}).get("disks", []):
+        if d.get("error"):
+            add("warning", "disks", f"{d['node']}: can't read disks ({d['error']})", f"error:{d['node']}")
+            continue
+        # model + role, not /dev/nvmeXn1: NVMe device names can swap between reboots
+        name = f"{d['node']} {d.get('model') or d.get('type')}" + (f" ({d['used_for']})" if d.get("used_for") else "")
+        key = d.get("serial") or f"{d['node']}:{d['dev']}"
+        if d.get("health") not in ("PASSED", "OK", "UNKNOWN"):
+            add("critical", "disks", f"{name}: S.M.A.R.T. health {d['health']}", f"health:{key}")
+        if d.get("critical_warning"):
+            add("critical", "disks", f"{name}: NVMe critical warning 0x{d['critical_warning']:02x}", f"critwarn:{key}")
+        if d.get("media_errors"):
+            add("critical", "disks", f"{name}: {d['media_errors']} media/data integrity error(s)", f"media:{key}")
+        for k, what in (("reallocated", "reallocated"), ("pending", "pending"), ("uncorrectable", "uncorrectable")):
+            if d.get(k):
+                add("warning", "disks", f"{name}: {d[k]} {what} sector(s)", f"{k}:{key}")
+        used = d.get("used_pct")
+        if used is None and isinstance(d.get("life_left_pct"), int):
+            used = 100 - d["life_left_pct"]
+        if isinstance(used, int) and used >= wear_warn:
+            add("critical" if used >= 100 else "warning", "disks", f"{name}: {used}% of rated life used", f"wear:{key}")
+        spare, thr = d.get("spare_pct"), d.get("spare_threshold_pct")
+        if isinstance(spare, int) and isinstance(thr, int) and spare <= thr:
+            add("critical", "disks", f"{name}: spare blocks at {spare}% (threshold {thr}%)", f"spare:{key}")
+        t = d.get("temp_c")
+        if isinstance(t, int) and t >= temp_warn:
+            add("critical" if t >= temp_crit else "warning", "disks", f"{name}: {t} °C", f"temp:{key}")
+        n = d.get("unsafe_shutdowns")
+        if isinstance(n, int):
+            st = _unsafe_seen.setdefault(key, {"checked": entry.get("checked"), "prev": n, "now": n})
+            if entry.get("checked") != st["checked"]:      # a new disk check: roll the baseline once
+                st.update(checked=entry.get("checked"), prev=st["now"], now=n)
+            if st["now"] > st["prev"]:
+                add("info", "disks", f"{name}: unsafe shutdowns {st['prev']} → {st['now']} (power loss or hard reset)",
+                    f"unsafe:{key}")
+
+
 def _alerts() -> list[dict]:
     out: list[dict] = []
     now = time.time()
@@ -244,8 +301,8 @@ def _alerts() -> list[dict]:
     for name, entry in _cache.items():
         if not entry.get("ok"):
             level = "warning" if name.endswith("_updates") else "critical"
-            if name == "mcp":
-                level = "warning"  # the AI helper being down is not an outage
+            if name in ("mcp", "disks"):
+                level = "warning"  # the AI helper or the disk-health check being down is not an outage
             if entry.get("error") == homeassistant.WAITING:
                 level = "info"  # just restarted: HA pushes within stale_after
             add(level, name, f"Cannot reach {name.replace('_', ' ')}: {entry.get('error')}", "unreachable")
@@ -269,6 +326,7 @@ def _alerts() -> list[dict]:
                 add("warning", "proxmox", f"Storage {s['storage']} on {s['node']} above 85%")
         for t in px.get("failed_tasks", [])[:5]:
             add("warning", "proxmox", f"Task {t['type']} {t.get('id') or ''} on {t['node']} failed: {t['status']}")
+    _disk_alerts(add)
     pb = (_cache.get("pbs") or {}).get("data") or {}
     max_age = float(lab.get("pbs", {}).get("max_backup_age_hours", 26)) * 3600
     for b in pb.get("backups", []):
@@ -564,13 +622,14 @@ async def set_layout(body: LayoutBody) -> dict:
 
 # ---------------------------------------------------------------- sidebar (sections, order, hide / turn off)
 SIDEBAR_FILE = DATA_DIR / "sidebar.json"
-# Pages that can be placed in groups. "unifi" is the parent of network/protect/drive.
-PAGES = ("overview", "unifi", "network", "protect", "drive", "compute", "vms", "containers", "backups",
+# Pages that can be placed in groups. Until 1.9.0 network/protect/drive sat under a "unifi" parent;
+# old saved layouts are migrated in _clean_sidebar (the parent is replaced by its pages in place).
+PAGES = ("overview", "network", "protect", "drive", "compute", "vms", "containers", "backups",
          "github", "websites", "home", "mcp", "services", "notes")
-CHILDREN = {"unifi": ("network", "protect", "drive")}
+UNIFI_PAGES = ("network", "protect", "drive")
 # Sources a page owns: turning the page "off" stops polling these (no data, alerts or updates).
-OWNS = {"unifi": ("unifi", "protect"), "network": ("unifi",), "protect": ("protect",),
-        "compute": ("proxmox", "pve_updates"), "containers": ("portainer", "portainer_updates"),
+OWNS = {"network": ("unifi",), "protect": ("protect",),
+        "compute": ("proxmox", "pve_updates", "disks"), "containers": ("portainer", "portainer_updates"),
         "backups": ("pbs",), "github": ("github",), "websites": ("websites",), "home": ("homeassistant",),
         "mcp": ("mcp",), "services": ("services",)}
 _LABEL_RE = re.compile(r"^[^\x00-\x1f<>]{1,24}$")
@@ -584,6 +643,10 @@ def _clean_sidebar(raw: object) -> dict:
     out: dict[str, Any] = {}
     seen: set[str] = set()
     groups = []
+    # Old layouts: the "unifi" parent with its own child order -> the three pages, in that order.
+    kids = raw.get("children", {}).get("unifi") if isinstance(raw.get("children"), dict) else None
+    kid_order = [k for k in kids if k in UNIFI_PAGES] if isinstance(kids, list) else []
+    kid_order += [k for k in UNIFI_PAGES if k not in kid_order]
     for g in raw.get("groups", [])[:12] if isinstance(raw.get("groups"), list) else []:
         if not isinstance(g, dict) or not _GROUP_ID_RE.match(str(g.get("id", ""))):
             continue
@@ -592,18 +655,18 @@ def _clean_sidebar(raw: object) -> dict:
             continue
         items = []
         for i in g.get("items", []) if isinstance(g.get("items"), list) else []:
-            if i in PAGES and i not in seen and i not in CHILDREN["unifi"]:
-                items.append(i)
-                seen.add(i)
+            for page in (kid_order if i == "unifi" else [i]):
+                if page in PAGES and page not in seen:
+                    items.append(page)
+                    seen.add(page)
         groups.append({"id": g["id"], "label": label, "items": items})
     if groups:
         out["groups"] = groups
-    kids = raw.get("children", {}).get("unifi") if isinstance(raw.get("children"), dict) else None
-    if isinstance(kids, list):
-        order = [k for k in kids if k in CHILDREN["unifi"]]
-        if sorted(set(order)) == sorted(CHILDREN["unifi"]) and len(order) == len(CHILDREN["unifi"]):
-            out["children"] = {"unifi": order}
-    hidden = raw.get("hidden") if isinstance(raw.get("hidden"), dict) else {}
+    hidden = dict(raw.get("hidden")) if isinstance(raw.get("hidden"), dict) else {}
+    parent = hidden.pop("unifi", None)          # old layouts: hiding the parent hid all three pages
+    if parent in ("hide", "off"):
+        for k in UNIFI_PAGES:
+            hidden.setdefault(k, parent)
     out["hidden"] = {k: v for k, v in hidden.items() if k in PAGES and k != "overview" and v in ("hide", "off")}
     shown = raw.get("shown") if isinstance(raw.get("shown"), list) else []
     out["shown"] = [p for p in shown if p in PAGES and p not in out["hidden"]][:len(PAGES)]

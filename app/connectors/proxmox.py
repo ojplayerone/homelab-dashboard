@@ -109,3 +109,90 @@ async def fetch_updates(cfg: dict) -> dict:
                  "priority": p.get("Priority"), "origin": p.get("Origin")} for p in pkgs]}
 
         return {"nodes": list(await asyncio.gather(*(one(n) for n in nodes)))}
+
+
+# ---------------------------------------------------------------- disks / S.M.A.R.T.
+_NVME_FIELDS = {  # smartctl NVMe health log line -> our key
+    "critical warning": "critical_warning", "temperature": "temp_c", "available spare": "spare_pct",
+    "available spare threshold": "spare_threshold_pct", "percentage used": "used_pct",
+    "power on hours": "power_on_hours", "unsafe shutdowns": "unsafe_shutdowns",
+    "media and data integrity errors": "media_errors", "power cycles": "power_cycles",
+}
+_ATA_IDS = {  # SMART attribute id -> our key (raw value)
+    5: "reallocated", 9: "power_on_hours", 194: "temp_c", 190: "temp_c", 197: "pending", 198: "uncorrectable",
+    199: "crc_errors", 12: "power_cycles", 192: "unsafe_shutdowns",
+}
+
+
+def _num(text: str) -> int | None:
+    """'1,234', '38 Celsius', '1%', '0x00', '123 (Min/Max 20/40)' -> int."""
+    t = str(text).strip()
+    if t.lower().startswith("0x"):
+        try:
+            return int(t.split()[0], 16)
+        except ValueError:
+            return None
+    digits = ""
+    for ch in t.replace(",", ""):
+        if ch.isdigit():
+            digits += ch
+        elif digits:
+            break
+    return int(digits) if digits else None
+
+
+def parse_smart(smart: dict) -> dict:
+    """Health numbers from /nodes/<node>/disks/smart (NVMe text block or ATA attribute list)."""
+    out: dict = {}
+    if smart.get("type") == "text":
+        for line in str(smart.get("text") or "").splitlines():
+            key, sep, val = line.partition(":")
+            k = _NVME_FIELDS.get(key.strip().lower())
+            if sep and k and k not in out:
+                out[k] = _num(val)
+    for a in smart.get("attributes") or []:
+        try:
+            k = _ATA_IDS.get(int(a.get("id")))
+        except (TypeError, ValueError):
+            continue
+        if k and k not in out:
+            out[k] = _num(a.get("raw", ""))
+    return out
+
+
+async def fetch_disks(cfg: dict) -> dict:
+    """Physical disks per node with S.M.A.R.T. health (PVEAuditor / Sys.Audit is enough)."""
+    require(cfg, "url", "token")
+    headers = {"Authorization": f"PVEAPIToken={cfg['token']}"}
+    async with client(cfg["url"], headers, cfg.get("verify_tls", True)) as c:
+        status = (await get_json(c, "/api2/json/cluster/status")).get("data", [])
+        nodes = sorted(s["name"] for s in status if s.get("type") == "node" and s.get("online"))
+
+        async def smart(node: str, dev: str) -> dict:
+            try:
+                return (await get_json(c, f"/api2/json/nodes/{node}/disks/smart", disk=dev)).get("data") or {}
+            except Exception:  # noqa: BLE001  one unreadable disk must not hide the others
+                return {}
+
+        async def one(node: str) -> list[dict]:
+            try:
+                disks = (await get_json(c, f"/api2/json/nodes/{node}/disks/list")).get("data", [])
+            except Exception as exc:  # noqa: BLE001
+                return [{"node": node, "error": str(exc)[:120] or "unreadable"}]
+            disks = [d for d in disks if d.get("type") in ("nvme", "ssd", "hdd") and d.get("devpath")]
+            details = await asyncio.gather(*(smart(node, d["devpath"]) for d in disks))
+            rows = []
+            for d, s in zip(disks, details, strict=True):
+                wear = d.get("wearout")
+                rows.append({
+                    "node": node, "dev": d.get("devpath"), "model": (d.get("model") or "").strip(),
+                    "serial": d.get("serial"), "type": d.get("type"), "size": d.get("size", 0),
+                    "used_for": d.get("used") or "",
+                    "health": str(s.get("health") or d.get("health") or "UNKNOWN").upper(),
+                    "life_left_pct": wear if isinstance(wear, int) else None,
+                    **parse_smart(s),
+                })
+            return rows
+
+        per_node = await asyncio.gather(*(one(n) for n in nodes))
+    return {"disks": [d for rows in per_node for d in rows]}

@@ -49,11 +49,12 @@ def test_summary_is_curated(client):
     assert r.status_code == 200
     body = r.json()
     for key in ("site", "labsight_version", "sources", "alerts", "updates", "compute", "backups",
-                "containers", "network", "websites"):
+                "containers", "network", "websites", "disks"):
         assert key in body, key
     text = json.dumps(body)
     # No addresses, client lists, URLs of internal services or physical-security data by default.
-    for banned in ('"ip"', '"mac"', "client_list", '"url"', "192.168.", "protect", "arm_status", "/snapshot/"):
+    for banned in ('"ip"', '"mac"', "client_list", '"url"', "192.168.", "protect", "arm_status", "/snapshot/",
+                   '"serial"', "/dev/"):
         assert banned not in text, banned
 
 

@@ -70,6 +70,16 @@ def build(cache: dict, alerts: list[dict], updates: list[dict], *, site: str, ve
             "replication_failing": [r.get("id") for r in px.get("replication", []) if r.get("fail_count")],
         }
 
+    dk = _data(cache, "disks")
+    if dk:
+        out["disks"] = [
+            {k: d.get(k) for k in ("node", "model", "type", "used_for", "health", "life_left_pct", "used_pct",
+                                   "temp_c", "spare_pct", "media_errors", "reallocated", "pending",
+                                   "power_on_hours", "unsafe_shutdowns", "error")
+             if d.get(k) not in (None, "")}
+            for d in dk.get("disks", [])
+        ]   # no serial numbers or device paths
+
     pb = _data(cache, "pbs")
     if pb:
         out["backups"] = {

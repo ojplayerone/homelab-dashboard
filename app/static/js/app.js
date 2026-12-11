@@ -58,10 +58,10 @@ const pill = (text, cls) => h("span", { class: `pill ${cls ?? stateClass(text)}`
 /* ============================================================ state */
 const VIEWS = [
   { id: "overview", label: "Overview", icon: "overview", group: "Dashboard" },
-  { id: "network", label: "Network", icon: "network", group: "Infrastructure", parent: "unifi", src: ["unifi"] },
-  { id: "protect", label: "Protect", icon: "camera", group: "Infrastructure", parent: "unifi", src: ["protect"] },
-  { id: "drive", label: "Drive", icon: "hdd", group: "Infrastructure", parent: "unifi", src: [] },
-  { id: "compute", label: "Proxmox", icon: "server", group: "Infrastructure", src: ["proxmox"] },
+  { id: "network", label: "UniFi Network", icon: "network", group: "Infrastructure", src: ["unifi"] },
+  { id: "protect", label: "UniFi Protect", icon: "camera", group: "Infrastructure", src: ["protect"] },
+  { id: "drive", label: "UniFi Drive", icon: "hdd", group: "Infrastructure", src: [] },
+  { id: "compute", label: "Proxmox", icon: "server", group: "Infrastructure", src: ["proxmox", "disks"] },
   { id: "vms", label: "VMs", icon: "monitor", group: "Infrastructure", src: [] },
   { id: "containers", label: "Containers", icon: "box", group: "Infrastructure", src: ["portainer", "docker"] },
   { id: "backups", label: "Backups", icon: "archive", group: "Infrastructure", src: ["pbs"] },
@@ -75,15 +75,13 @@ const VIEWS = [
   { id: "updates", label: "Updates", icon: "download", group: "_alerts" },
 ];
 // Where each alert source lives, so an alert can link to its page.
-const SOURCE_VIEW = { pve_updates: "updates", portainer_updates: "updates", proxmox: "compute", pbs: "backups", portainer: "containers", docker: "containers", unifi: "network",
+const SOURCE_VIEW = { pve_updates: "updates", portainer_updates: "updates", proxmox: "compute", disks: "compute", pbs: "backups", portainer: "containers", docker: "containers", unifi: "network",
   protect: "protect", github: "github", websites: "websites", homeassistant: "home", services: "services", mcp: "mcp" };
-const PARENTS = { unifi: { label: "UniFi", icon: "wifi" } };
 const state = {
   data: null, view: "overview", lastOk: 0, loading: false,
   q: { guests: "", containers: "", notes: "", clients: "" }, showStopped: true,
   history: {}, note: null, notes: null, guestType: "all", layout: {}, editing: false,
   customizing: false, navMenu: null, navMsg: "", navReset: false,
-  open: (() => { try { return JSON.parse(localStorage.getItem("hd-nav") || "{}"); } catch (e) { return {}; } })(),
 };
 
 /* ============================================================ chrome */
@@ -198,13 +196,12 @@ function setThemeIcon() {
 const NEEDS = { network: ["unifi"], protect: ["protect"], drive: ["unifi", "pbs", "proxmox"], compute: ["proxmox"],
   vms: ["proxmox"], containers: ["portainer"], backups: ["pbs"], github: ["github"], websites: ["websites"],
   home: ["homeassistant"], mcp: ["mcp"], services: ["services"] };
-const OWNS = { unifi: ["unifi", "protect"], network: ["unifi"], protect: ["protect"], compute: ["proxmox"],
+const OWNS = { network: ["unifi"], protect: ["protect"], compute: ["proxmox"],
   containers: ["portainer"], backups: ["pbs"], github: ["github"], websites: ["websites"], home: ["homeassistant"],
   mcp: ["mcp"], services: ["services"] };
-const UNIFI_KIDS = ["network", "protect", "drive"];
 const VIEW_BY_ID = Object.fromEntries(VIEWS.map((v) => [v.id, v]));
-const itemLabel = (id) => (id === "unifi" ? PARENTS.unifi.label : VIEW_BY_ID[id]?.label || id);
-const itemIcon = (id) => (id === "unifi" ? PARENTS.unifi.icon : VIEW_BY_ID[id]?.icon || "dot");
+const itemLabel = (id) => VIEW_BY_ID[id]?.label || id;
+const itemIcon = (id) => VIEW_BY_ID[id]?.icon || "dot";
 const gid = (label) => label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 20) || "group";
 
 function defaultGroups() {
@@ -213,8 +210,7 @@ function defaultGroups() {
     if (v.group === "_alerts") continue;
     let g = groups.find((x) => x.label === v.group);
     if (!g) groups.push((g = { id: gid(v.group), label: v.group, items: [] }));
-    const item = v.parent || v.id;
-    if (!g.items.includes(item)) g.items.push(item);
+    g.items.push(v.id);
   }
   return groups;
 }
@@ -232,14 +228,12 @@ function navModel() {
       placed.add(it);
     }
   }
-  return { groups, children: sb.children?.unifi || [...UNIFI_KIDS], hidden: { ...(sb.hidden || {}) }, shown: [...(sb.shown || [])] };
+  return { groups, hidden: { ...(sb.hidden || {}) }, shown: [...(sb.shown || [])] };
 }
 
 // "on" | "hide" | "off" | "setup" (not connected yet, so hidden until you add it)
 function pageState(id, m = navModel()) {
   if (m.hidden[id]) return m.hidden[id];
-  if (UNIFI_KIDS.includes(id) && m.hidden.unifi) return m.hidden.unifi;
-  if (id === "unifi") return UNIFI_KIDS.some((k) => pageState(k, m) === "on") ? "on" : "setup";
   const needs = NEEDS[id];
   if (!needs || m.shown.includes(id)) return "on";
   const conf = state.data?.configured || [];
@@ -259,28 +253,13 @@ function renderNav() {
     return h("span", { class: `count ${crit ? "" : "warn"}`, text: list.length });
   };
   const mineOf = (v) => alerts.filter((a) => (v.src || []).includes(a.source));
-  const link = (v, sub = false) => h("a", { href: `#${v.id}`, class: `${state.view === v.id ? "active" : ""} ${sub ? "sub" : ""}` },
+  const link = (v) => h("a", { href: `#${v.id}`, class: state.view === v.id ? "active" : "" },
     icon(v.icon), h("span", { text: v.label }), badge(mineOf(v)));
   for (const g of m.groups) {
     const items = g.items.filter((id) => visible(id, m));
     if (!items.length) continue;
     nav.append(h("div", { class: "nav-label", text: g.label }));
-    for (const id of items) {
-      if (id !== "unifi") { nav.append(link(VIEW_BY_ID[id])); continue; }
-      const kids = m.children.filter((k) => visible(k, m)).map((k) => VIEW_BY_ID[k]);
-      const isOpen = state.open.unifi !== false || kids.some((k) => k.id === state.view);
-      const childActive = kids.some((k) => k.id === state.view);
-      nav.append(h("button", {
-        class: `nav-parent ${isOpen ? "open" : ""} ${childActive ? "has-active" : ""}`, type: "button",
-        "aria-expanded": isOpen ? "true" : "false",
-        onclick: () => {
-          state.open.unifi = !isOpen;
-          try { localStorage.setItem("hd-nav", JSON.stringify(state.open)); } catch (e) { /* ignore */ }
-          renderNav();
-        },
-      }, icon(PARENTS.unifi.icon), h("span", { text: PARENTS.unifi.label }), isOpen ? null : badge(kids.flatMap(mineOf)), icon("chevron", "chev")));
-      if (isOpen) kids.forEach((k) => nav.append(link(k, true)));
-    }
+    for (const id of items) nav.append(link(VIEW_BY_ID[id]));
   }
   // Alerts and Updates always stay at the bottom.
   const crit = alerts.some((a) => a.level === "critical");
@@ -300,7 +279,7 @@ function renderNav() {
 /* ---------- customise mode: drag pages and groups, rename, hide / turn off, add back */
 async function saveSidebar(m) {
   const body = m === null ? {} : { groups: m.groups.map((g) => ({ id: g.id, label: g.label, items: g.items })),
-    children: { unifi: m.children }, hidden: m.hidden, shown: m.shown };
+    hidden: m.hidden, shown: m.shown };
   try {
     const r = await fetch("/api/sidebar", { method: "POST", credentials: "same-origin", headers: jsonHeaders, body: JSON.stringify(body) });
     if (r.status === 401) { location.replace(`/login?reason=${signOutReason()}`); return; }
@@ -329,7 +308,6 @@ function removeItem(id, mode) {
   const m = navModel();
   m.hidden[id] = mode;
   m.shown = m.shown.filter((x) => x !== id);
-  if (id === "unifi") UNIFI_KIDS.forEach((k) => delete m.hidden[k]);
   state.navMenu = null;
   saveSidebar(m);
 }
@@ -337,13 +315,7 @@ function removeItem(id, mode) {
 function addItem(id) {
   const m = navModel();
   delete m.hidden[id];
-  if (UNIFI_KIDS.includes(id) && m.hidden.unifi) {      // bring the parent back, keep the other children as they were
-    const mode = m.hidden.unifi;
-    delete m.hidden.unifi;
-    UNIFI_KIDS.filter((k) => k !== id && pageState(k, { ...m, hidden: m.hidden }) === "on").forEach((k) => { m.hidden[k] = mode; });
-  }
   if (!m.shown.includes(id)) m.shown.push(id);
-  if (id === "unifi") UNIFI_KIDS.forEach((k) => { delete m.hidden[k]; if (!m.shown.includes(k)) m.shown.push(k); });
   saveSidebar(m);
 }
 
@@ -361,8 +333,6 @@ function readNavDom() {
       (m.groups.find((g) => g.id === og.id) || m.groups[0])?.items.push(it);
     }
   }
-  const kids = [...$("nav").querySelectorAll(".nav-edit-kids > .nav-edit-row")].map((r) => r.dataset.item);
-  m.children = [...kids, ...old.children.filter((k) => !kids.includes(k))];
   return m;
 }
 
@@ -373,8 +343,8 @@ function renderNavEdit() {
   const menu = (id) => {
     if (state.navMenu !== id) return null;
     const off = ownsTxt(id);
-    const usedBy = { unifi: "", compute: " VMs and Drive use Proxmox data too.", backups: " VMs and Drive use backup data too.",
-      network: " Drive uses UniFi data too." }[id] || "";
+    const usedBy = { compute: " VMs and Drive use Proxmox data too.", backups: " VMs and Drive use backup data too.",
+      network: " UniFi Drive uses UniFi Network data too." }[id] || "";
     return h("div", { class: "nav-edit-menu" },
       h("button", { type: "button", class: "btn small ghost", onclick: () => removeItem(id, "hide") },
         icon("eyeoff"), h("span", {}, h("b", { text: "Hide from the menu" }), h("small", { text: "Alerts, updates and Overview tiles keep working." }))),
@@ -382,17 +352,13 @@ function renderNavEdit() {
         icon("power"), h("span", {}, h("b", { text: "Turn off" }), h("small", { text: `Stop checking it: no data, alerts or updates.${usedBy}` }))) : null,
       h("button", { type: "button", class: "btn small ghost cancel", text: "Cancel", onclick: () => { state.navMenu = null; renderNav(); } }));
   };
-  const row = (id, kid = false) => {
-    const kids = id === "unifi" ? h("div", { class: "nav-edit-kids" },
-      ...m.children.filter((k) => visible(k, m)).map((k) => row(k, true))) : null;
-    return h("div", { class: `nav-edit-row ${kid ? "kid" : ""}`, "data-item": id },
+  const row = (id) => h("div", { class: "nav-edit-row", "data-item": id },
       h("div", { class: "nav-edit-line" },
-        h("span", { class: "drag-h", title: "Drag to move", "data-drag": kid ? "kid" : "item" }, icon("grip")),
+        h("span", { class: "drag-h", title: "Drag to move", "data-drag": "item" }, icon("grip")),
         icon(itemIcon(id)), h("span", { class: "nav-edit-label", text: itemLabel(id) }),
         id === "overview" ? null : h("button", { type: "button", class: "nav-edit-x", title: `Remove ${itemLabel(id)}`, "aria-label": `Remove ${itemLabel(id)}`,
           onclick: () => { state.navMenu = state.navMenu === id ? null : id; renderNav(); } }, icon("x"))),
-      menu(id), kids);
-  };
+      menu(id));
   const groups = m.groups.map((g) => {
     const items = g.items.filter((id) => visible(id, m));
     const name = h("input", { class: "nav-edit-name", value: g.label, maxlength: "24", "aria-label": "Group name" });
@@ -407,9 +373,9 @@ function renderNavEdit() {
       h("div", { class: "nav-edit-list", "data-gid": g.id }, ...items.map((id) => row(id)),
         items.length ? null : h("div", { class: "nav-edit-empty", text: "Drag pages here" })));
   });
-  const hiddenList = ["unifi", ...UNIFI_KIDS, ...m.groups.flatMap((g) => g.items).filter((x) => x !== "unifi")]
+  const hiddenList = m.groups.flatMap((g) => g.items)
     .filter((id, i, a) => a.indexOf(id) === i && id !== "overview")
-    .filter((id) => !visible(id, m) && !(UNIFI_KIDS.includes(id) && !visible("unifi", m)));
+    .filter((id) => !visible(id, m));
   const tag = { hide: "hidden", off: "turned off", setup: "not set up" };
   const addNew = h("button", { type: "button", class: "btn small ghost", onclick: () => {
     const mm = readNavDom();
@@ -461,9 +427,6 @@ document.addEventListener("pointermove", (e) => {
   if (kind === "group") {
     const g = under.closest(".nav-edit-group");
     if (g && g !== el) place(g, g.parentElement);
-  } else if (kind === "kid") {
-    const r = under.closest(".nav-edit-kids > .nav-edit-row");
-    if (r && r !== el && r.parentElement === el.parentElement) place(r, r.parentElement);
   } else {
     const r = under.closest(".nav-edit-list > .nav-edit-row");
     if (r && r !== el && !el.contains(r)) { place(r, r.parentElement); return; }
@@ -907,6 +870,37 @@ VIEW_FN.overview = () => {
   ];
 };
 
+// S.M.A.R.T. per physical disk (source "disks", checked every 30 min).
+function disksSection() {
+  const entry = state.data?.sources?.disks;
+  if (!entry) return null;
+  const list = entry.data?.disks || [];
+  const bad = (d) => (d.health && !["PASSED", "OK", "UNKNOWN"].includes(d.health)) || d.critical_warning || d.media_errors
+    || d.reallocated || d.pending || d.uncorrectable;
+  const used = (d) => (typeof d.used_pct === "number" ? d.used_pct : typeof d.life_left_pct === "number" ? 100 - d.life_left_pct : null);
+  const problems = list.filter((d) => d.error || bad(d) || used(d) >= 80 || d.temp_c >= 70).length;
+  const num = (v, unit = "") => (typeof v === "number" ? `${v.toLocaleString()}${unit}` : "–");
+  const errs = (d) => {
+    const n = (d.media_errors || 0) + (d.reallocated || 0) + (d.pending || 0) + (d.uncorrectable || 0);
+    return n ? pill(String(n), "crit") : h("span", { class: "muted", text: "0" });
+  };
+  const temp = (t) => (typeof t === "number" ? h("span", { class: t >= 70 ? "t-crit" : t >= 60 ? "t-warn" : "", text: `${t} °C` }) : "–");
+  const rows = list.map((d) => d.error ? [d.node, h("span", { class: "muted", text: d.error }), "", "", "", "", "", "", ""] : [
+    d.node,
+    h("div", { class: "disk-name" }, h("b", { text: d.model || d.type }), h("small", { class: "mono", text: `${d.dev} · ${bytes(d.size)}` })),
+    d.used_for || "–",
+    pill(d.health === "PASSED" || d.health === "OK" ? "healthy" : d.health.toLowerCase(), bad(d) ? "crit" : d.health === "UNKNOWN" ? "off" : "ok"),
+    typeof used(d) === "number" ? meter(used(d) / 100, `${used(d)}%`, 0.8, 1) : "–",
+    temp(d.temp_c),
+    d.power_on_hours != null ? h("span", { title: `${num(d.power_on_hours)} hours`, text: `${(d.power_on_hours / 8766).toFixed(1)} y` }) : "–",
+    num(d.unsafe_shutdowns),
+    errs(d),
+  ]);
+  return section("Disks", entry.ok === false ? "can't read S.M.A.R.T." : problems ? `${problems} need attention` : `${list.length} healthy · S.M.A.R.T.`,
+    h("div", { class: "card flush" }, table(["Node", "Disk", "Used for", "Health", "Life used", "Temp", "Power-on", "Unsafe shutdowns", "Errors"],
+      rows, entry.ok === false ? `Can't read disk health: ${entry.error}` : "No physical disks reported")));
+}
+
 VIEW_FN.compute = () => {
   const px = src("proxmox");
   const b = banner("proxmox", "Proxmox");
@@ -933,6 +927,7 @@ VIEW_FN.compute = () => {
         h("div", { class: "stack" }, list.map((s) => h("div", {},
           h("div", { class: "meter-label" }, h("span", { text: s.shared ? "all nodes" : s.node }), h("b", { text: `${bytes(s.disk)} / ${bytes(s.maxdisk)}` })),
           meter(frac(s.disk, s.maxdisk), undefined, 0.75, 0.85))))), name))))),
+    disksSection(),
     section("Replication", replFail ? `${replFail} failing` : "all healthy",
       h("div", { class: "card flush" }, table(["Job", "Guest", "Target", "Last sync", "Status"], px.replication.map((r) => [
         h("span", { class: "mono", text: r.id }), `${r.guest} ${guestName[String(r.guest)] || ""}`, r.target, ago(r.last_sync),

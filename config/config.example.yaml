@@ -10,6 +10,13 @@ proxmox:
   token: ${PROXMOX_TOKEN}
   verify_tls: false                       # Proxmox uses a self-signed cert by default
   hide_storage: []                        # storage IDs to leave out, e.g. [local, local-lvm]
+  # Disk health (S.M.A.R.T.) of every node's physical disks, read with the same read-only token.
+  # Set to false to turn it off. All keys are optional; these are the defaults.
+  smart:
+    refresh_seconds: 1800                 # S.M.A.R.T. changes slowly
+    wear_warn_pct: 80                     # warn at this % of rated life used (critical at 100%)
+    temp_warn_c: 70                       # warning / critical temperature
+    temp_crit_c: 80
 
 pbs:
   url: https://192.168.1.60:8007

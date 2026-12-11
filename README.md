@@ -212,10 +212,10 @@ Then delete the local copy. The CA lives in the `caddy_data` volume: back it up,
 | Menu | Shows | Source |
 |---|---|---|
 | Overview | Health summary, node gauges, services, alerts | all |
-| UniFi → Network | Devices, clients | UniFi Network API |
-| UniFi → Protect | Cameras, sensors, lights, chimes, batteries | UniFi Protect API |
-| UniFi → Drive | NAS status + share and datastore usage | UniFi Network, Proxmox, PBS (Drive has no public API yet) |
-| Proxmox | Cluster, nodes, storage, replication | Proxmox VE |
+| UniFi Network | Devices, clients | UniFi Network API |
+| UniFi Protect | Cameras, sensors, lights, chimes, batteries | UniFi Protect API |
+| UniFi Drive | NAS status + share and datastore usage | UniFi Network, Proxmox, PBS (Drive has no public API yet) |
+| Proxmox | Cluster, nodes, storage, replication, disk health (S.M.A.R.T.) | Proxmox VE |
 | VMs | VMs and LXC containers with last backup | Proxmox VE + PBS |
 | Containers | Docker containers per host | Portainer |
 | Backups | Datastores, backup age per guest | PBS |
@@ -317,7 +317,7 @@ Counts live in labsight-mcp's memory, so they start again from zero when it rest
 
 Click **Customize sidebar** (bottom of the menu) to:
 
-- **Reorder**: drag pages within a group, between groups, and drag whole groups. UniFi's sub-pages (Network, Protect, Drive) can be reordered too.
+- **Reorder**: drag pages within a group, between groups, and drag whole groups.
 - **Rename, add or delete groups** (a group can be deleted once it's empty).
 - **Remove a section** with ×, and choose:
   - **Hide from the menu**: the page disappears, but its alerts, updates and Overview tiles keep working.
