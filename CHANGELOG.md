@@ -5,6 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-12
+
+### Added
+- **Configurable alert limits that must last** (`thresholds:` in `config.yaml`): CPU and memory alerts for nodes, VMs and containers fire only after the limit has been exceeded for `for_minutes` (defaults: nodes 90% / 10 min, VMs CPU 95% / 15 min, containers 95% / 15 min, storage 85%), with overrides per node name, guest name or VMID. VM memory is off by default because VMs count page cache as used. The limits in force are shown under the Nodes and Guests tables. New: VM/container CPU alerts and container memory alerts.
+- **Per-guest disk and network rates** on the VMs page (read/write and in/out per second, from Proxmox's counters; the first value appears after one refresh), plus CPU, memory and rates per guest in `/api/v1/summary`.
+- **Snapshots** section on the Backups page: every Proxmox snapshot with age, RAM state and description; a warning when one is older than `proxmox.snapshot_max_age_days` (default 14; `0` lists only, `false` turns it off). `snapshots` in `/api/v1/summary`.
+- **Failure causes**: for failed backup and shutdown tasks Labsight reads the Proxmox task log and names the cause ("stale NFS file handle on the backup storage", "backup storage is full", "backup server not reachable", ...). Overdue-backup alerts repeat it ("last backup job failed: ...").
+
+### Changed
+- Node memory alerts now wait for the limit to last (10 min by default) instead of firing on the first sample; storage alerts use `thresholds.storage`. The Backups page uses `pbs.max_backup_age_hours` for "overdue" instead of a fixed 26 h.
+
 ## [1.11.1] - 2026-12-11
 
 ### Changed
@@ -195,7 +206,7 @@ Tested on a real lab: 3-node Proxmox VE cluster, PBS, two Portainer CE instances
 - Demo mode with generic sample data.
 - Dependabot for pip, Docker and GitHub Actions; CI with lint, tests and Docker build.
 
-[Unreleased]: https://github.com/ojplayerone/labsight/compare/v1.11.1...HEAD
+[Unreleased]: https://github.com/ojplayerone/labsight/compare/v1.12.0...HEAD
 [1.4.0]: https://github.com/ojplayerone/labsight/compare/v1.3.1...v1.4.0
 [1.3.1]: https://github.com/ojplayerone/labsight/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/ojplayerone/labsight/compare/v1.2.2...v1.3.0

@@ -63,12 +63,21 @@ def build(cache: dict, alerts: list[dict], updates: list[dict], *, site: str, ve
                        "mem_pct": _pct(n.get("mem"), n.get("maxmem")),
                        "uptime_hours": int((n.get("uptime") or 0) / 3600)} for n in px.get("nodes", [])],
             "guests": [{"id": g.get("vmid"), "name": g.get("name"), "type": g.get("type"), "status": g.get("status"),
-                        "node": g.get("node"), "ha": g.get("hastate")}
+                        "node": g.get("node"), "ha": g.get("hastate"),
+                        "cpu_pct": round(100 * float(g.get("cpu") or 0), 1),
+                        "mem_pct": _pct(g.get("mem"), g.get("maxmem")),
+                        **{k: round(g[k]) for k in ("diskread_bps", "diskwrite_bps", "netin_bps", "netout_bps")
+                           if isinstance(g.get(k), (int, float))}}
                        for g in px.get("guests", []) if not g.get("template")],
             "storage": [{"name": s.get("storage"), "node": s.get("node"),
                          "used_pct": _pct(s.get("disk"), s.get("maxdisk"))} for s in px.get("storage", [])],
             "replication_failing": [r.get("id") for r in px.get("replication", []) if r.get("fail_count")],
         }
+
+    sn = _data(cache, "snapshots")
+    if sn:
+        out["snapshots"] = [{"guest": x.get("guest"), "id": x.get("vmid"), "name": x.get("name"), "time": x.get("time"),
+                             "with_ram": x.get("ram")} for x in sn.get("snapshots", []) if not x.get("error")]
 
     un = _data(cache, "unas")
     if un:

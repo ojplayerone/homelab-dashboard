@@ -30,7 +30,7 @@ log = logging.getLogger("labsight")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
 STATIC = Path(__file__).parent / "static"
-VERSION = "1.11.1"
+VERSION = "1.12.0"
 
 problems = settings.validate()
 if problems:
@@ -150,6 +150,47 @@ async def login_info() -> dict:
 SourceFn = Callable[[], Awaitable[dict]]
 
 
+def _snap_max_days() -> float | None:
+    """proxmox.snapshot_max_age_days: alert on older snapshots (default 14); false turns the snapshot list off."""
+    raw = (lab.get("proxmox") or {}).get("snapshot_max_age_days", 14)
+    return None if raw is False else float(raw or 0)
+
+
+# Resource thresholds: alert only when a limit is exceeded for at least `for_minutes` (spikes from backups,
+# reboots or a transcode don't page you). VM memory is off by default: VMs count page cache as "used",
+# so Immich or PBS sit at 90%+ all day. Containers (LXC) report real usage.
+THRESHOLD_DEFAULTS = {
+    "node": {"cpu": 90, "memory": 90, "for_minutes": 10},
+    "vm": {"cpu": 95, "memory": None, "for_minutes": 15},
+    "ct": {"cpu": 95, "memory": 95, "for_minutes": 15},
+    "storage": 85,
+}
+
+
+def _limits(kind: str, *names: object) -> dict:
+    """Defaults for node/vm/ct, then thresholds.<kind>, then thresholds.overrides.<node name | guest name | VMID>."""
+    cfg = lab.get("thresholds") or {}
+    out = {**THRESHOLD_DEFAULTS[kind], **(cfg.get(kind) or {})}
+    for n in names:
+        o = (cfg.get("overrides") or {}).get(str(n))
+        if isinstance(o, dict):
+            out.update(o)
+    return out
+
+
+_breach_since: dict[str, float] = {}   # alert key -> when the limit was first exceeded
+
+
+def _sustained(key: str, over: bool, minutes: float, now: float) -> float | None:
+    """Minutes the limit has been exceeded once it has lasted `minutes`; None otherwise (and resets the clock)."""
+    if not over:
+        _breach_since.pop(key, None)
+        return None
+    since = _breach_since.setdefault(key, now)
+    lasted = (now - since) / 60
+    return lasted if lasted >= minutes else None
+
+
 def _smart_cfg() -> dict:
     """proxmox.smart in config.yaml: false to turn disk health off, or a dict of thresholds."""
     raw = (lab.get("proxmox") or {}).get("smart", True)
@@ -163,6 +204,8 @@ def _sources() -> dict[str, SourceFn]:
     if lab.get("proxmox"):
         s["proxmox"] = lambda: proxmox.fetch(lab["proxmox"])
         s["pve_updates"] = lambda: proxmox.fetch_updates(lab["proxmox"])
+        if _snap_max_days() is not None:
+            s["snapshots"] = lambda: proxmox.fetch_snapshots(lab["proxmox"])
         if _smart_cfg().get("enabled", True):
             s["disks"] = lambda: proxmox.fetch_disks(lab["proxmox"])
     if lab.get("pbs"):
@@ -204,6 +247,7 @@ _cache: dict[str, dict[str, Any]] = {}
 TTL = {
     "pve_updates": 1800,        # Proxmox refreshes its package list once a day anyway
     "disks": max(300, int(_smart_cfg().get("refresh_seconds", 1800))),  # S.M.A.R.T. changes slowly
+    "snapshots": 900,
     "unas": max(120, int((lab.get("unas") or {}).get("refresh_seconds", 600))),
     "portainer_updates": 3600,  # each check asks the image registries
     "github": max(60, int((lab.get("github") or {}).get("refresh_seconds", 300))),
@@ -245,6 +289,36 @@ async def _refresh(force: bool = False) -> None:
         for n, r in zip(stale, results, strict=True):
             r["checked"] = now
             _cache[n] = r
+
+
+def _resource_alerts(add: Callable[..., None], kind: str, label: str, key: str, x: dict, now: float,
+                     *names: object) -> None:
+    """CPU / memory over the configured limit for at least for_minutes (see THRESHOLD_DEFAULTS)."""
+    lim = _limits(kind, *names)
+    mins = float(lim.get("for_minutes") or 0)
+    checks = (("cpu", "CPU", (x.get("cpu") or 0) * 100),
+              ("memory", "memory", (x.get("mem") or 0) / x["maxmem"] * 100 if x.get("maxmem") else 0))
+    for k, what, val in checks:
+        limit = lim.get(k)
+        over = limit is not None and limit is not False and val > float(limit)
+        lasted = _sustained(f"{key}:{k}", over, mins, now)
+        if lasted is not None:
+            add("warning", "proxmox", f"{label} {what} above {float(limit):g}% for {int(lasted)} min (now {val:.0f}%)",
+                f"{key}:{k}")
+
+
+def _snapshot_alerts(add: Callable[..., None], now: float) -> None:
+    max_days = _snap_max_days()
+    data = (_cache.get("snapshots") or {}).get("data") or {}
+    for sn in data.get("snapshots", []):
+        if sn.get("error"):
+            add("warning", "snapshots", f"Can't list snapshots of {sn.get('guest')}: {sn['error']}",
+                f"err:{sn.get('vmid')}")
+        elif max_days and sn.get("time") and now - sn["time"] > max_days * 86400:
+            days = int((now - sn["time"]) / 86400)
+            add("warning", "snapshots",
+                f"Snapshot '{sn['name']}' of {sn.get('guest')} ({sn.get('vmid')}) is {days} days old",
+                f"old:{sn.get('vmid')}:{sn['name']}")
 
 
 _unsafe_seen: dict[str, dict] = {}  # serial -> unsafe-shutdown counts at the last two disk checks
@@ -347,7 +421,7 @@ def _alerts() -> list[dict]:
     for name, entry in _cache.items():
         if not entry.get("ok"):
             level = "warning" if name.endswith("_updates") else "critical"
-            if name in ("mcp", "disks", "unas"):
+            if name in ("mcp", "disks", "unas", "snapshots"):
                 level = "warning"  # the AI helper or a disk-health check being down is not an outage
             if entry.get("error") == homeassistant.WAITING:
                 level = "info"  # just restarted: HA pushes within stale_after
@@ -359,27 +433,41 @@ def _alerts() -> list[dict]:
         for n in px.get("nodes", []):
             if n["status"] != "online":
                 add("critical", "proxmox", f"Node {n['name']} is {n['status']}", f"node-status:{n['name']}")
-            elif n["maxmem"] and n["mem"] / n["maxmem"] > 0.9:
-                add("warning", "proxmox", f"Node {n['name']} memory above 90%")
+                continue
+            _resource_alerts(add, "node", f"Node {n['name']}", f"node:{n['name']}", n, now, n["name"])
+        for g in px.get("guests", []):
+            if g.get("status") == "running":
+                kind = "vm" if g.get("type") == "VM" else "ct"
+                _resource_alerts(add, kind, f"{g.get('type')} {g.get('name')} ({g.get('vmid')})",
+                                 f"{kind}:{g.get('vmid')}", g, now, g.get("name"), g.get("vmid"))
         for h in px.get("ha", []):
             if h.get("state") not in ("started", "ignored", "stopped"):
                 add("warning", "proxmox", f"HA {h['sid']} is {h.get('state')}", f"ha:{h['sid']}")
         for r in px.get("replication", []):
             if r.get("fail_count"):
                 add("warning", "proxmox", f"Replication {r['id']} failing ({r['fail_count']}x)", f"repl:{r['id']}")
+        store_limit = float((lab.get("thresholds") or {}).get("storage", THRESHOLD_DEFAULTS["storage"]))
         for s in px.get("storage", []):
-            if s["maxdisk"] and s["disk"] / s["maxdisk"] > 0.85:
-                add("warning", "proxmox", f"Storage {s['storage']} on {s['node']} above 85%")
+            if s["maxdisk"] and s["disk"] / s["maxdisk"] * 100 > store_limit:
+                add("warning", "proxmox", f"Storage {s['storage']} on {s['node']} above {store_limit:g}%",
+                    f"storage:{s['storage']}:{s['node']}")
         for t in px.get("failed_tasks", [])[:5]:
-            add("warning", "proxmox", f"Task {t['type']} {t.get('id') or ''} on {t['node']} failed: {t['status']}")
+            why = f" — {t['cause']}" if t.get("cause") else ""
+            add("warning", "proxmox", f"Task {t['type']} {t.get('id') or ''} on {t['node']} failed: {t['status']}{why}",
+                f"task:{t['type']}:{t.get('id')}:{t['node']}:{t.get('time')}")
     _disk_alerts(add)
     _unas_alerts(add)
+    _snapshot_alerts(add, now)
     pb = (_cache.get("pbs") or {}).get("data") or {}
     max_age = float(lab.get("pbs", {}).get("max_backup_age_hours", 26)) * 3600
+    # Why recent backup jobs failed (from the Proxmox task log), so an overdue backup names its cause.
+    backup_causes = sorted({t["cause"] for t in px.get("failed_tasks", [])
+                            if t.get("type") == "vzdump" and t.get("cause")})
+    why = f" — last backup job failed: {'; '.join(backup_causes)}" if backup_causes else ""
     for b in pb.get("backups", []):
         if b.get("last") and now - b["last"] > max_age:
             hours = int((now - b["last"]) / 3600)
-            add("warning", "pbs", f"Last backup of {b['type']}/{b['id']} is {hours} h old",
+            add("warning", "pbs", f"Last backup of {b['type']}/{b['id']} is {hours} h old{why}",
                 f"age:{b['type']}/{b['id']}")
     for d in pb.get("datastores", []):
         if d.get("total") and d["used"] / d["total"] > 0.85:
@@ -529,6 +617,10 @@ async def data(force: bool = False) -> dict:
         "user": _profile.get("name") or settings.display_name,
         "logo": _profile.get("logo") or DEFAULT_LOGO,
         "sources": {k: {kk: vv for kk, vv in v.items() if kk != "checked"} for k, v in _cache.items()},
+        "limits": {k: _limits(k) for k in ("node", "vm", "ct")} | {
+            "storage": float((lab.get("thresholds") or {}).get("storage", THRESHOLD_DEFAULTS["storage"])),
+            "snapshot_days": _snap_max_days(),
+            "backup_hours": float((lab.get("pbs") or {}).get("max_backup_age_hours", 26))},
         "configured": sorted(SOURCES),          # set up in config.yaml (whether shown or not)
         "sidebar": _sidebar,
         **_alert_view(),
@@ -676,7 +768,7 @@ PAGES = ("overview", "network", "protect", "drive", "compute", "vms", "container
 UNIFI_PAGES = ("network", "protect", "drive")
 # Sources a page owns: turning the page "off" stops polling these (no data, alerts or updates).
 OWNS = {"network": ("unifi",), "protect": ("protect",), "drive": ("unas",),
-        "compute": ("proxmox", "pve_updates", "disks"), "containers": ("portainer", "portainer_updates"),
+        "compute": ("proxmox", "pve_updates", "disks", "snapshots"), "containers": ("portainer", "portainer_updates"),
         "backups": ("pbs",), "github": ("github",), "websites": ("websites",), "home": ("homeassistant",),
         "mcp": ("mcp",), "services": ("services",)}
 _LABEL_RE = re.compile(r"^[^\x00-\x1f<>]{1,24}$")

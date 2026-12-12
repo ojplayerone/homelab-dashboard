@@ -18,6 +18,20 @@ proxmox:
     temp_warn_c: 70                       # warning / critical temperature
     temp_crit_c: 80
 
+  snapshot_max_age_days: 14               # warn about Proxmox snapshots older than this; 0 = list only, false = off
+
+# Alert limits for CPU and memory. An alert fires only when a limit is exceeded for at least
+# for_minutes, so backups, reboots or a transcode don't page you. All keys are optional; these are
+# the defaults. VM memory is off by default because VMs count page cache as "used" memory.
+#thresholds:
+#  node:  {cpu: 90, memory: 90, for_minutes: 10}
+#  vm:    {cpu: 95, memory: null, for_minutes: 15}
+#  ct:    {cpu: 95, memory: 95, for_minutes: 15}
+#  storage: 85                            # % used, checked straight away
+#  overrides:                             # by node name, guest name or VMID
+#    vm-docker: {cpu: 98, for_minutes: 30}
+#    oj: {memory: 95}
+
 pbs:
   url: https://192.168.1.60:8007
   token: ${PBS_TOKEN}

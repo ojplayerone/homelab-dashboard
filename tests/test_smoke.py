@@ -464,3 +464,69 @@ def test_unas_parse_and_alerts(monkeypatch):
     assert al["raid5 can lose 0 drive(s), expected 1 (degraded or rebuilding)"] == "critical"
     assert al["failed"] == "critical" and al["at risk (smartFailure)"] == "critical"
     assert al["3 bad sector(s)"] == "warning" and al["52 °C"] == "warning"
+
+
+def test_thresholds_sustained_overrides_and_vm_memory(monkeypatch):
+    """CPU/memory alerts only after for_minutes; per-name overrides; VM memory off by default (page cache)."""
+    from app import main
+
+    px = {"cluster": {"quorate": True}, "storage": [], "ha": [], "replication": [], "failed_tasks": [],
+          "nodes": [{"name": "oj", "status": "online", "cpu": 0.97, "maxcpu": 20, "mem": 95, "maxmem": 100}],
+          "guests": [{"vmid": 100, "name": "vm-docker", "type": "VM", "status": "running", "cpu": 0.2, "mem": 99,
+                      "maxmem": 100},
+                     {"vmid": 107, "name": "beszel", "type": "CT", "status": "running", "cpu": 0.1, "mem": 97,
+                      "maxmem": 100}]}
+    monkeypatch.setitem(main._cache, "proxmox", {"ok": True, "data": px})
+    monkeypatch.setattr(main, "_breach_since", {})
+    monkeypatch.setitem(main.lab, "thresholds", {"overrides": {"beszel": {"memory": 98}}})
+    t0 = 1_000_000.0
+    monkeypatch.setattr(main.time, "time", lambda: t0)
+    assert not [a for a in main._alerts() if "above" in a["text"]]          # just started: nothing yet
+    monkeypatch.setattr(main.time, "time", lambda: t0 + 11 * 60)
+    txt = [a["text"] for a in main._alerts() if "above" in a["text"]]
+    assert any(t.startswith("Node oj CPU above 90% for 11 min") for t in txt)
+    assert any(t.startswith("Node oj memory above 90% for 11 min") for t in txt)
+    assert not [t for t in txt if "vm-docker" in t]                          # VM memory off by default
+    assert not [t for t in txt if "beszel" in t]                             # 97% < override 98%
+    px["nodes"][0]["cpu"] = 0.2                                              # recovers -> clock resets
+    monkeypatch.setattr(main.time, "time", lambda: t0 + 12 * 60)
+    assert not [a for a in main._alerts() if "CPU above" in a["text"]]
+    assert "node:oj:cpu" not in main._breach_since
+
+
+def test_failure_cause_and_snapshot_alerts(monkeypatch):
+    from app import main
+    from app.connectors import proxmox
+
+    log = ["INFO: starting", "ERROR: unable to get shared lock - ESTALE: Stale file handle"]
+    assert "stale NFS" in proxmox.explain(log)
+    assert proxmox.explain(["all fine"]) is None
+    px = {"cluster": {"quorate": True}, "nodes": [], "guests": [], "storage": [], "ha": [], "replication": [],
+          "failed_tasks": [{"type": "vzdump", "id": "", "node": "oj2", "status": "job errors", "time": 1,
+                            "cause": proxmox.explain(["ESTALE"])}]}
+    now = 2_000_000_000.0
+    monkeypatch.setattr(main.time, "time", lambda: now)
+    monkeypatch.setitem(main._cache, "proxmox", {"ok": True, "data": px})
+    monkeypatch.setitem(main._cache, "pbs", {"ok": True, "data": {"datastores": [], "backups": [
+        {"type": "vm", "id": "100", "last": now - 40 * 3600}]}})
+    monkeypatch.setitem(main._cache, "snapshots", {"ok": True, "data": {"snapshots": [
+        {"vmid": 200, "guest": "ha", "name": "old-one", "time": now - 30 * 86400},
+        {"vmid": 200, "guest": "ha", "name": "fresh", "time": now - 86400}]}})
+    texts = [a["text"] for a in main._alerts()]
+    assert any("failed: job errors — stale NFS file handle" in t for t in texts)
+    assert any(t.startswith("Last backup of vm/100 is 40 h old — last backup job failed: stale NFS") for t in texts)
+    assert any("Snapshot 'old-one' of ha (200) is 30 days old" in t for t in texts)
+    assert not any("'fresh'" in t for t in texts)
+    monkeypatch.setitem(main.lab, "proxmox", {**main.lab.get("proxmox", {}), "snapshot_max_age_days": 0})
+    assert not any("Snapshot" in a["text"] for a in main._alerts())
+
+
+def test_guest_io_rates():
+    from app.connectors import proxmox
+
+    proxmox._prev.clear()
+    r = {"diskread": 1000, "diskwrite": 0, "netin": 5000, "netout": 0}
+    assert proxmox._rates("qemu/1", r, 100.0)["netin_bps"] is None              # first sample
+    got = proxmox._rates("qemu/1", {**r, "diskread": 3000, "netin": 15000}, 110.0)
+    assert got["diskread_bps"] == 200 and got["netin_bps"] == 1000 and got["netout_bps"] == 0
+    assert proxmox._rates("qemu/1", {**r, "netin": 10}, 120.0)["netin_bps"] is None   # counter reset (reboot)

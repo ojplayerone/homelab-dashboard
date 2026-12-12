@@ -6,6 +6,41 @@ import time
 
 from .base import client, get_json, require
 
+# Known causes in a failed task's log -> a short, human explanation for the alert.
+CAUSES = (
+    (("ESTALE", "Stale file handle"),
+     "stale NFS file handle on the backup storage (after a NAS update? nfs-heal should fix it)"),
+    (("No space left on device", "ENOSPC"), "backup storage is full"),
+    (("Connection refused", "connection timed out", "Connection timed out", "No route to host"),
+     "backup server not reachable"),
+    (("unable to get shared lock", "unable to acquire lock", "can't lock file"), "storage lock problem"),
+    (("permission denied", "Permission denied", "403 Forbidden"), "permission denied on the backup target"),
+    (("got timeout", "VM quit/powerdown failed"), "guest did not shut down in time"),
+)
+
+# Previous counter samples per guest, to turn Proxmox's cumulative byte counters into rates.
+_prev: dict[str, tuple[float, dict]] = {}
+_COUNTERS = ("diskread", "diskwrite", "netin", "netout")
+
+
+def explain(lines: list[str]) -> str | None:
+    text = "\n".join(lines)
+    for needles, why in CAUSES:
+        if any(n in text for n in needles):
+            return why
+    return None
+
+
+def _rates(key: str, r: dict, now: float) -> dict:
+    """Bytes/second since the last sample; None until there are two samples or after a counter reset."""
+    cur = {k: r.get(k) or 0 for k in _COUNTERS}
+    prev = _prev.get(key)
+    _prev[key] = (now, cur)
+    if not prev or now - prev[0] < 1:
+        return {f"{k}_bps": None for k in _COUNTERS}
+    dt = now - prev[0]
+    return {f"{k}_bps": (cur[k] - prev[1][k]) / dt if cur[k] >= prev[1][k] else None for k in _COUNTERS}
+
 
 async def fetch(cfg: dict) -> dict:
     require(cfg, "url", "token")
@@ -31,6 +66,24 @@ async def fetch(cfg: dict) -> dict:
 
         repl_lists = await asyncio.gather(*(node_repl(n) for n in nodes_online))
 
+        day_ago = time.time() - 86400
+        failed = [t for t in tasks
+                  if t.get("endtime") and t.get("status") not in (None, "OK") and t.get("starttime", 0) > day_ago
+                  and not str(t.get("status", "")).startswith("WARNINGS")][:20]
+
+        async def cause(t: dict) -> str | None:
+            # Only for jobs where the reason matters and the summary hides it ("job errors").
+            if t.get("type") not in ("vzdump", "qmreboot", "qmshutdown", "vzshutdown") or not t.get("upid"):
+                return None
+            try:
+                log = await get_json(c, f"/api2/json/nodes/{t['node']}/tasks/{t['upid']}/log", limit=400)
+                return explain([str(x.get("t", "")) for x in log.get("data", [])]) or explain([t.get("status", "")])
+            except Exception:  # noqa: BLE001  the cause is a bonus; never fail the source for it
+                return explain([t.get("status", "")])
+
+        causes = await asyncio.gather(*(cause(t) for t in failed[:6]))
+
+    sampled = time.time()
     hidden = set(cfg.get("hide_storage") or [])
     nodes, guests, storage = [], [], []
     for r in resources:
@@ -44,13 +97,17 @@ async def fetch(cfg: dict) -> dict:
                 "uptime": r.get("uptime", 0),
             })
         elif t in ("qemu", "lxc"):
+            running = r.get("status") == "running"
             guests.append({
                 "vmid": r.get("vmid"), "name": r.get("name"), "type": "VM" if t == "qemu" else "CT",
                 "status": r.get("status"), "node": r.get("node"),
                 "cpu": r.get("cpu", 0), "maxcpu": r.get("maxcpu", 0),
                 "mem": r.get("mem", 0), "maxmem": r.get("maxmem", 0),
+                "disk": r.get("disk", 0), "maxdisk": r.get("maxdisk", 0),
                 "uptime": r.get("uptime", 0), "hastate": r.get("hastate"),
                 "template": bool(r.get("template")),
+                **(_rates(f"{t}/{r.get('vmid')}", r, sampled) if running
+                   else {f"{k}_bps": None for k in _COUNTERS}),
             })
         elif t == "storage" and r.get("storage") not in hidden:
             storage.append({
@@ -71,14 +128,12 @@ async def fetch(cfg: dict) -> dict:
                 "last_sync": j.get("last_sync", 0), "fail_count": j.get("fail_count", 0),
                 "error": (j.get("error") or "")[:200],
             })
-    day_ago = time.time() - 86400
     failed_tasks = [
         {"type": t.get("type"), "id": t.get("id"), "node": t.get("node"),
-         "status": (t.get("status") or "")[:120], "time": t.get("starttime", 0)}
-        for t in tasks
-        if t.get("endtime") and t.get("status") not in (None, "OK") and t.get("starttime", 0) > day_ago
-        and not str(t.get("status", "")).startswith("WARNINGS")
-    ][:20]
+         "status": (t.get("status") or "")[:120], "time": t.get("starttime", 0),
+         "cause": causes[i] if i < len(causes) else None}
+        for i, t in enumerate(failed)
+    ]
 
     guests.sort(key=lambda g: g["vmid"] or 0)
     nodes.sort(key=lambda n: n["name"] or "")
@@ -196,3 +251,28 @@ async def fetch_disks(cfg: dict) -> dict:
 
         per_node = await asyncio.gather(*(one(n) for n in nodes))
     return {"disks": [d for rows in per_node for d in rows]}
+
+
+async def fetch_snapshots(cfg: dict) -> dict:
+    """Proxmox snapshots of every guest (not the ZFS replication snapshots, which the API doesn't list)."""
+    require(cfg, "url", "token")
+    headers = {"Authorization": f"PVEAPIToken={cfg['token']}"}
+    async with client(cfg["url"], headers, cfg.get("verify_tls", True)) as c:
+        res = (await get_json(c, "/api2/json/cluster/resources", type="vm")).get("data", [])
+        guests = [r for r in res if r.get("type") in ("qemu", "lxc") and not r.get("template")]
+
+        async def one(r: dict) -> list[dict]:
+            kind = r["type"]
+            try:
+                snaps = (await get_json(c, f"/api2/json/nodes/{r['node']}/{kind}/{r['vmid']}/snapshot")).get("data", [])
+            except Exception as exc:  # noqa: BLE001
+                return [{"vmid": r.get("vmid"), "guest": r.get("name"), "error": str(exc)[:120] or "unreadable"}]
+            return [{"vmid": r.get("vmid"), "guest": r.get("name"), "type": "VM" if kind == "qemu" else "CT",
+                     "node": r.get("node"), "name": s.get("name"), "time": s.get("snaptime"),
+                     "description": (s.get("description") or "").strip()[:120], "ram": bool(s.get("vmstate"))}
+                    for s in snaps if s.get("name") != "current"]
+
+        per = await asyncio.gather(*(one(r) for r in guests))
+    out = [s for lst in per for s in lst]
+    out.sort(key=lambda s: (s.get("time") or 0))
+    return {"snapshots": out, "guests": len(guests)}

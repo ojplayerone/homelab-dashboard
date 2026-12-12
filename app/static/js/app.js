@@ -64,7 +64,7 @@ const VIEWS = [
   { id: "compute", label: "Proxmox", icon: "server", group: "Infrastructure", src: ["proxmox"] },
   { id: "vms", label: "VMs", icon: "monitor", group: "Infrastructure", src: [] },
   { id: "containers", label: "Containers", icon: "box", group: "Infrastructure", src: ["portainer", "docker"] },
-  { id: "backups", label: "Backups", icon: "archive", group: "Infrastructure", src: ["pbs"] },
+  { id: "backups", label: "Backups", icon: "archive", group: "Infrastructure", src: ["pbs", "snapshots"] },
   { id: "github", label: "GitHub", icon: "branch", group: "Repo", src: ["github"] },
   { id: "websites", label: "Websites", icon: "globe", group: "Repo", src: ["websites"] },
   { id: "home", label: "Home Assistant", icon: "home", group: "Automation", src: ["homeassistant"] },
@@ -76,7 +76,7 @@ const VIEWS = [
   { id: "updates", label: "Updates", icon: "download", group: "_alerts" },
 ];
 // Where each alert source lives, so an alert can link to its page.
-const SOURCE_VIEW = { pve_updates: "updates", portainer_updates: "updates", proxmox: "compute", disks: "disks", unas: "disks", pbs: "backups", portainer: "containers", docker: "containers", unifi: "network",
+const SOURCE_VIEW = { pve_updates: "updates", portainer_updates: "updates", proxmox: "compute", disks: "disks", unas: "disks", snapshots: "backups", pbs: "backups", portainer: "containers", docker: "containers", unifi: "network",
   protect: "protect", github: "github", websites: "websites", homeassistant: "home", services: "services", mcp: "mcp" };
 const state = {
   data: null, view: "overview", lastOk: 0, loading: false,
@@ -1011,7 +1011,8 @@ VIEW_FN.compute = () => {
       kpi({ ico: "layers", tone: "teal", label: "Cluster memory", value: pct(frac(memUsed, memMax)), foot: `${bytes(memUsed)} of ${bytes(memMax)}` }),
       kpi({ ico: "replicate", tone: replFail ? "warn" : "ok", label: "Replication", value: `${px.replication.length - replFail}`, unit: `/ ${px.replication.length} OK`, foot: "jobs across all nodes" }),
       kpi({ ico: "monitor", tone: "teal", label: "Guests", value: `${px.guests.filter((g) => g.status === "running").length}`, unit: `/ ${px.guests.length}`, foot: "running · see VMs", go: "vms" })),
-    section("Nodes", null, sortGrid("compute:nodes", h("div", { class: "grid g-3" }, px.nodes.map((n) => keyed(nodeCard(n, px.guests), n.name))))),
+    section("Nodes", null, sortGrid("compute:nodes", h("div", { class: "grid g-3" }, px.nodes.map((n) => keyed(nodeCard(n, px.guests), n.name)))),
+      limitsNote("node")),
     section("Storage", null, sortGrid("compute:storage", h("div", { class: "grid g-3" }, Object.entries(byStore).map(([name, list]) =>
       keyed(h("div", { class: "card" },
         h("div", { class: "card-title" }, icon("disk"), name, h("span", { class: "sub", text: list[0].shared ? "shared" : list[0].plugin || "" })),
@@ -1033,7 +1034,7 @@ VIEW_FN.backups = () => {
   const b = banner("pbs", "Proxmox Backup Server");
   if (!pb) return [b];
   const names = Object.fromEntries((src("proxmox")?.guests || []).map((g) => [String(g.vmid), g.name]));
-  const maxAge = 26 * 3600;
+  const maxAge = (state.data?.limits?.backup_hours || 26) * 3600;
   return [
     b,
     h("div", { class: "grid g-3" }, pb.datastores.map((d) => h("div", { class: "card" },
@@ -1055,8 +1056,61 @@ VIEW_FN.backups = () => {
           age > maxAge ? pill("overdue", "warn") : pill("OK", "ok"),
         ];
       }), "No backups yet"))),
+    snapshotsSection(),
   ];
 };
+
+// Proxmox snapshots (source "snapshots", every 15 min): oldest first, old ones flagged.
+function snapshotsSection() {
+  const entry = state.data?.sources?.snapshots;
+  if (!entry) return null;
+  const maxDays = state.data?.limits?.snapshot_days;
+  const list = (entry.data?.snapshots || []).filter((x) => !x.error);
+  const now = Date.now() / 1000;
+  const old = (x) => maxDays && x.time && now - x.time > maxDays * 86400;
+  const nOld = list.filter(old).length;
+  return section("Snapshots", entry.ok === false ? "can't list snapshots"
+    : list.length ? `${list.length} on ${new Set(list.map((x) => x.vmid)).size} guest${new Set(list.map((x) => x.vmid)).size === 1 ? "" : "s"}${nOld ? ` · ${nOld} older than ${maxDays} days` : ""}` : "none",
+    h("div", { class: "card flush" }, table(["Guest", "Snapshot", "Taken", "RAM", "Description", ""], list.map((x) => [
+      h("div", { class: "cell-name" }, h("span", { class: `type-badge ${x.type === "CT" ? "ct" : ""}`, text: x.type }),
+        h("span", { text: `${x.guest} ` }), h("span", { class: "muted mono", text: x.vmid })),
+      h("span", { class: "mono", text: x.name }),
+      h("span", { title: x.time ? new Date(x.time * 1000).toLocaleString() : "" }, ago(x.time)),
+      x.ram ? pill("with RAM", "off") : h("span", { class: "muted", text: "–" }),
+      x.description ? h("span", { class: "muted", text: x.description }) : h("span", { class: "muted", text: "–" }),
+      old(x) ? pill(`older than ${maxDays} d`, "warn") : pill("OK", "ok"),
+    ]), entry.ok === false ? `Can't list snapshots: ${entry.error}`
+      : "No snapshots. Good: snapshots are for short-term safety before a change, not backups.")),
+    h("p", { class: "tiny muted mt", text: maxDays
+      ? `Snapshots older than ${maxDays} days raise a warning (proxmox.snapshot_max_age_days). Old snapshots keep growing and slow replication.`
+      : "Old-snapshot alerts are off (proxmox.snapshot_max_age_days: 0)." }));
+}
+
+// Bytes/second pair, e.g. disk read/write or network in/out.
+function bpsText(bps) {
+  if (typeof bps !== "number" || !isFinite(bps)) return "–";
+  if (bps < 1024) return `${Math.round(bps)} B/s`;
+  const u = ["KB/s", "MB/s", "GB/s"];
+  let v = bps / 1024, i = 0;
+  while (v >= 1024 && i < u.length - 1) { v /= 1024; i += 1; }
+  return `${v >= 100 ? v.toFixed(0) : v.toFixed(1)} ${u[i]}`;
+}
+function ioPair(a, b, la, lb) {
+  if (typeof a !== "number" && typeof b !== "number") return h("span", { class: "muted", title: "needs two samples (one refresh)", text: "–" });
+  return h("div", { class: "io-pair" },
+    h("span", { title: la, text: `↓ ${bpsText(a)}` }), h("span", { title: lb, text: `↑ ${bpsText(b)}` }));
+}
+
+// The alert limits in force for a page (thresholds in config.yaml; see README).
+function limitsNote(kind) {
+  const L = state.data?.limits;
+  if (!L) return null;
+  const fmt = (l, k) => (l?.[k] == null || l[k] === false ? "off" : `>${l[k]}%`);
+  const text = kind === "node"
+    ? `Alerts: node CPU ${fmt(L.node, "cpu")} or memory ${fmt(L.node, "memory")} for ${L.node.for_minutes} min · storage >${L.storage}%.`
+    : `Alerts: VM CPU ${fmt(L.vm, "cpu")} for ${L.vm.for_minutes} min, VM memory ${fmt(L.vm, "memory")} (VMs count page cache as used) · container CPU ${fmt(L.ct, "cpu")} or memory ${fmt(L.ct, "memory")} for ${L.ct.for_minutes} min.`;
+  return h("p", { class: "tiny muted mt", text: `${text} Change them under thresholds: in config.yaml.` });
+}
 
 VIEW_FN.containers = () => {
   const pt = src("portainer");
@@ -1116,17 +1170,20 @@ VIEW_FN.vms = () => {
       kpi({ ico: "layers", tone: "teal", label: "RAM assigned", value: bytes(ram), foot: `${bytes(px.nodes.reduce((s, n) => s + n.maxmem, 0))} in the cluster` })),
     section("Guests", `${run(px.guests)} of ${px.guests.length} running`,
       h("div", { class: "toolbar" }, searchBox("guests", "Filter by ID, name or node…"), seg),
-      h("div", { class: "card flush mt" }, table(["ID", "Name", "Node", "Status", "HA", "CPU", "Memory", "Uptime", "Last backup"], list.map((g) => {
+      h("div", { class: "card flush mt" }, table(["ID", "Name", "Node", "Status", "HA", "CPU", "Memory", "Disk I/O", "Network", "Uptime", "Last backup"], list.map((g) => {
         const lb = lastBackup[String(g.vmid)];
         const old = lb && Date.now() / 1000 - lb > 26 * 3600;
         return [
           h("td", { class: "num mono", text: g.vmid }),
           h("div", { class: "cell-name" }, h("span", { class: `type-badge ${g.type === "CT" ? "ct" : ""}`, text: g.type }), g.name),
           g.node, pill(g.status), g.hastate ? pill(g.hastate) : h("span", { class: "muted", text: "–" }),
-          meter(g.cpu), meter(frac(g.mem, g.maxmem), bytes(g.mem)), h("td", { class: "num", text: dur(g.uptime) }),
+          meter(g.cpu), meter(frac(g.mem, g.maxmem), bytes(g.mem)),
+          ioPair(g.diskread_bps, g.diskwrite_bps, "read", "write"), ioPair(g.netin_bps, g.netout_bps, "in", "out"),
+          h("td", { class: "num", text: dur(g.uptime) }),
           lb ? h("span", { class: old ? "pill warn plain" : "muted" , text: ago(lb) }) : h("span", { class: "muted", text: "–" }),
         ];
-      }), "No guests match the filter"))),
+      }), "No guests match the filter")),
+      limitsNote("guest")),
   ];
 };
 

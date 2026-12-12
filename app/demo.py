@@ -10,6 +10,11 @@ GB = 1024 ** 3
 TB = 1024 ** 4
 
 
+def _rate(seed: float, base: float) -> float:
+    """A byte rate that drifts around `base` (bytes/s)."""
+    return base * (1 + 0.35 * math.sin(time.time() / 45 + seed)) * random.uniform(0.85, 1.15)
+
+
 def _wave(seed: float, base: float, amp: float) -> float:
     t = time.time() / 60
     return max(0.01, min(0.99, base + amp * math.sin(t + seed) + random.uniform(-0.03, 0.03)))
@@ -32,7 +37,12 @@ def proxmox() -> dict:
     g_out = [
         {"vmid": v, "name": n, "type": t, "status": "running", "node": node,
          "cpu": _wave(v, 0.08, 0.05), "maxcpu": c, "mem": int(m * GB * _wave(v / 7, 0.5, 0.1)),
-         "maxmem": m * GB, "uptime": 86400 * 2 + v, "hastate": "started", "template": False}
+         "maxmem": m * GB, "uptime": 86400 * 2 + v, "hastate": "started", "template": False,
+         "disk": int(m * 4 * GB * 0.4), "maxdisk": m * 4 * GB,
+         "diskread_bps": _rate(v + 1, 1.5e6 if v == 100 else 2e5),
+         "diskwrite_bps": _rate(v + 2, 3e6 if v == 500 else 1.5e5),
+         "netin_bps": _rate(v + 3, 4e6 if v == 100 else 6e4),
+         "netout_bps": _rate(v + 4, 2.4e7 if v == 100 else 8e4)}
         for v, n, t, node, c, m in guests
     ]
     storage = []
@@ -266,6 +276,16 @@ def disks() -> dict:
     ]}
 
 
+def snapshots() -> dict:
+    now = time.time()
+    return {"guests": 7, "snapshots": [
+        {"vmid": 200, "guest": "homeassistant", "type": "VM", "node": "pve3", "name": "before-2026-12",
+         "time": now - 2 * 86400, "description": "before the December update", "ram": False},
+        {"vmid": 101, "guest": "docker", "type": "VM", "node": "pve1", "name": "pre-immich-upgrade",
+         "time": now - 23 * 86400, "description": "", "ram": True},
+    ]}
+
+
 def unas() -> dict:
     def hdd(slot, temp):
         return {"slot": str(slot), "cache": False, "type": "HDD", "model": "ST12000NM021J", "size": 12_000_138_625_024,
@@ -308,4 +328,4 @@ def mcp() -> dict:
 
 SOURCES = {"websites": websites, "proxmox": proxmox, "pbs": pbs, "portainer": portainer, "homeassistant": homeassistant,
            "unifi": unifi, "protect": protect, "github": github, "services": services, "mcp": mcp,
-           "pve_updates": pve_updates, "portainer_updates": portainer_updates, "disks": disks, "unas": unas}
+           "pve_updates": pve_updates, "portainer_updates": portainer_updates, "disks": disks, "unas": unas, "snapshots": snapshots}

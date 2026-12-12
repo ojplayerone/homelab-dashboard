@@ -270,6 +270,20 @@ What it never returns: IP or MAC addresses, client lists, internal URLs, notes, 
 
 Caddy answers 404 for `/api/v1/*`, so only containers on the Labsight Docker network can call it, and `api.from` can narrow that to one subnet.
 
+## Alert limits (thresholds)
+
+CPU and memory alerts fire only when a limit is exceeded **for at least N minutes**, so a backup, a reboot or a
+transcode doesn't page you. Defaults: nodes CPU or memory above 90% for 10 min; VMs CPU above 95% for 15 min;
+containers (LXC) CPU or memory above 95% for 15 min; storage above 85%. **VM memory is off by default**: VMs
+count page cache as used, so a busy VM sits at 90%+ all day. Change any of it under `thresholds:` in
+`config.yaml`, including per-node or per-guest overrides by name or VMID. The limits in force are shown under
+the Nodes and Guests tables.
+
+Also on the pages: live **disk and network rates** per guest (VMs page, from Proxmox's counters, so the first
+value appears after one refresh), **snapshots** with their age (Backups page; a warning when one is older than
+`proxmox.snapshot_max_age_days`, default 14), and **why a backup or shutdown task failed** (read from the
+Proxmox task log, e.g. "stale NFS file handle on the backup storage"), which overdue-backup alerts repeat.
+
 ## Notifications
 
 Labsight can push alerts to your phone through [ntfy](https://ntfy.sh). Set it up in `config/config.yaml`:

@@ -641,3 +641,4 @@ a.card.disk-link svg:last-child { margin-left: auto; width: 16px; height: 16px; 
 .card.unas-pool { display: flex; flex-direction: column; gap: 10px; padding: 14px 18px; margin-bottom: 12px; }
 .unas-pool-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
 .nowrap { white-space: nowrap; }
+.io-pair { display: flex; flex-direction: column; gap: 1px; font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
